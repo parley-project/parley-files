@@ -41,7 +41,7 @@ import java.nio.charset.CharsetEncoder;
 public class FileSourceWriter extends OutputStreamWriter {
 
 	/**
-	 * @param arg0
+	 * @param fileSource the file to write
 	 * @throws IOException 
 	 */
 	public FileSourceWriter(FileSource fileSource) throws IOException {

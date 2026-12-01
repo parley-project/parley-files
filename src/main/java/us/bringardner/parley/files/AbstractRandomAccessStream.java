@@ -725,7 +725,7 @@ public abstract class AbstractRandomAccessStream implements IRandomAccessStream 
 	 * @param      off   the start offset in the data.
 	 * @param      len   the number of bytes to write.
 	 * @throws     IOException  if an I/O error occurs.
-	 * @throws     IndexOutOfBoundsException {@inheritDoc}
+	 * @throws     IndexOutOfBoundsException if off or len is negative, or off + len is greater than the length of b
 	 */
 	public void write(byte[] b, int off, int len) throws IOException {
 		writeBytes(b, off, len);
@@ -1020,7 +1020,7 @@ public abstract class AbstractRandomAccessStream implements IRandomAccessStream 
 	 * @throws     EOFException  if this file reaches the end before reading
 	 *             four bytes.
 	 * @throws     IOException   if an I/O error occurs.
-	 * @see        java.io.AbstractRandomAccessStream#readInt()
+	 * @see        AbstractRandomAccessStream#readInt()
 	 * @see        java.lang.Float#intBitsToFloat(int)
 	 */
 	public  float readFloat() throws IOException {
@@ -1044,7 +1044,7 @@ public abstract class AbstractRandomAccessStream implements IRandomAccessStream 
 	 * @throws     EOFException  if this file reaches the end before reading
 	 *             eight bytes.
 	 * @throws     IOException   if an I/O error occurs.
-	 * @see        java.io.AbstractRandomAccessStream#readLong()
+	 * @see        AbstractRandomAccessStream#readLong()
 	 * @see        java.lang.Double#longBitsToDouble(long)
 	 */
 	public  double readDouble() throws IOException {
@@ -1127,7 +1127,7 @@ public abstract class AbstractRandomAccessStream implements IRandomAccessStream 
 	 * @throws     IOException             if an I/O error occurs.
 	 * @throws     UTFDataFormatException  if the bytes do not represent
 	 *               valid modified UTF-8 encoding of a Unicode string.
-	 * @see        java.io.AbstractRandomAccessStream#readUnsignedShort()
+	 * @see        AbstractRandomAccessStream#readUnsignedShort()
 	 */
 	public  String readUTF() throws IOException {
 		return DataInputStream.readUTF(this);
@@ -1273,7 +1273,7 @@ public abstract class AbstractRandomAccessStream implements IRandomAccessStream 
 	 *
 	 * @param      s   a {@code String} value to be written.
 	 * @throws     IOException  if an I/O error occurs.
-	 * @see        java.io.AbstractRandomAccessStream#writeChar(int)
+	 * @see        AbstractRandomAccessStream#writeChar(int)
 	 */
 	public  void writeChars(String s) throws IOException {
 		int clen = s.length();

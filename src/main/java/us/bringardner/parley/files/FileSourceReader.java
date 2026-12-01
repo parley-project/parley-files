@@ -42,7 +42,7 @@ public class FileSourceReader extends InputStreamReader {
 
 
 	/**
-	 * @param arg0
+	 * @param fileSource the file to read
 	 * @throws IOException
 	 * @throws FileNotFoundException
 	 */
@@ -51,8 +51,8 @@ public class FileSourceReader extends InputStreamReader {
 	}
 
 	/**
-	 * @param arg0
-	 * @param arg1
+	 * @param fileSource the file to read
+	 * @param encoding the name of the character set
 	 * @throws UnsupportedEncodingException
 	 * @throws IOException
 	 * @throws FileNotFoundException
@@ -64,7 +64,7 @@ public class FileSourceReader extends InputStreamReader {
 	}
 
 	/**
-	 * @param arg0
+	 * @param fileSource the file to read
 	 * @param arg1
 	 * @throws IOException
 	 * @throws FileNotFoundException
@@ -75,7 +75,7 @@ public class FileSourceReader extends InputStreamReader {
 	}
 
 	/**
-	 * @param arg0
+	 * @param fileSource the file to read
 	 * @param arg1
 	 * @throws IOException
 	 * @throws FileNotFoundException

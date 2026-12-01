@@ -524,7 +524,7 @@ public interface FileSource extends Serializable, Comparable<Object> {
 
 	/**
 	 * Set access permission for the file owner
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	public boolean  setExecutable(boolean b) throws IOException;
@@ -548,13 +548,13 @@ public interface FileSource extends Serializable, Comparable<Object> {
 
 	/**
 	 * Set access permission for the file owner
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setOwnerExecutable(boolean b) throws IOException ;
 	/**
 	 * Set access permission for the file owner
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 
@@ -562,47 +562,47 @@ public interface FileSource extends Serializable, Comparable<Object> {
 
 	/**
 	 * Set access permission for the file owner
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setOwnerWritable(boolean b) throws IOException ;
 	/**
 	 * Set access permission for the file group
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setGroupExecutable(boolean b) throws IOException;
 	/**
 	 * Set access permission for the file group
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setGroupReadable(boolean b) throws IOException ;
 
 	/**
 	 * Set access permission for the file group
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setGroupWritable(boolean b) throws IOException ;
 
 	/**
 	 * Set access permission for anyone other the file owner and group group
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setOtherExecutable(boolean b) throws IOException ;
 
 	/**
 	 * Set access permission for anyone other the file owner and group group
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setOtherReadable(boolean b) throws IOException ;
 
 	/**
 	 * Set access permission for anyone other the file owner and group group
-	 * @param c
+	 * @param b true to allow it, false to deny it
 	 * @throws IOException 
 	 */
 	boolean setOtherWritable(boolean b) throws IOException ;
@@ -694,7 +694,7 @@ public interface FileSource extends Serializable, Comparable<Object> {
 
 	/**
 	 * @return
-	 * @throws IOExceptioGroup */
+	 * @throws IOException */
 	public abstract long getMaxVersion() throws IOException;
 
 	/**
