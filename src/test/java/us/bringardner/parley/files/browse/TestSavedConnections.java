@@ -371,4 +371,17 @@ public class TestSavedConnections {
 			}
 		}
 	}
+
+	@Test
+	public void aRecentFileCanBeMadeFromASavedConnection() throws IOException {
+		Properties p = new Properties();
+		p.setProperty("host", "h,1=2");
+		p.setProperty("password", "@keychain:parley/x");
+		RecentFile r = RecentFile.of("sftp", p, "/a|b");
+		assertEquals("sftp", r.getId());
+		assertEquals("/a|b", r.getPath());
+		assertEquals("h,1=2", r.getProperties().getProperty("host"));
+		assertEquals("@keychain:parley/x", r.getProperties().getProperty("password"));
+		assertTrue(r.getMissingSecrets().isEmpty(), "a reference needs no prompt");
+	}
 }

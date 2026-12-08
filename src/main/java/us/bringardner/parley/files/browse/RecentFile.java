@@ -135,6 +135,23 @@ public class RecentFile {
 		}
 	}
 
+	/**
+	 * An entry made from its parts, such as a saved connection ({@link SavedConnections.Saved}): the
+	 * id of its file system, its connect settings and the path. A secret holding a reference
+	 * ({@code @keychain:...}, {@code @prompt:}) is kept as it is; one holding a value is asked for
+	 * by {@link #open(SecretPrompter)}, as in an entry parsed from its saved form.
+	 */
+	public static RecentFile of(String id, Properties settings, String path) {
+		StringBuilder buf = new StringBuilder();
+		for(String name : new TreeSet<>(settings.stringPropertyNames())) {
+			if(buf.length()>0) {
+				buf.append(COMMA);
+			}
+			buf.append(encode(name)).append(EQ).append(encode(settings.getProperty(name)));
+		}
+		return new RecentFile(id+VBAR+buf+VBAR+path);
+	}
+
 	public RecentFile(FileSource file) throws IOException {
 		this.filex = file;
 		FileSourceFactory f = file.getFileSourceFactory();
