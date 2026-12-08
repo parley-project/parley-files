@@ -2,6 +2,14 @@
 
 ## parley-files 2.0.0 (unreleased)
 
+### Added (2026-12-08: saved connections)
+
+- **`SavedConnections`** (package `browse`): connections saved by name, one properties file per connection in
+  `~/.parley/fsh/connections` (the Java property `parley.fsh.connections.path` or the variable `FSH_CONNECTIONS` moves
+  the folder). fsh's `connect -save` and `connect NAME` and the files viewer's Favorites share them. A secret is saved as
+  a keychain reference or `@prompt:`, never as a value; an `Asker` is asked before anything is stored.
+- **`RecentFile.of(id, settings, path)`** makes an entry from its parts.
+
 ### Added (2026-11-28: replacing a file's contents safely)
 
 - **`FileSourceReplace`**: `replace(target, writer | bytes | source)` replaces a file's contents so a failure never
