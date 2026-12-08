@@ -57,6 +57,16 @@ public class ConfinedFileSource extends DelegatingFileSource {
 		this.path = path;
 	}
 
+	@Override
+	public boolean equals(Object obj) {
+		return obj instanceof ConfinedFileSource && ((ConfinedFileSource) obj).factory == factory && super.equals(obj);
+	}
+
+	@Override
+	public int hashCode() {
+		return path.hashCode();
+	}
+
 	private boolean isRoot() {
 		return path.equals("/");
 	}
