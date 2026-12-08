@@ -181,6 +181,7 @@ public class TestSavedConnections {
 			SavedConnections.Saved s = saved.find("zeta");
 			assertEquals("memory", s.factory);
 			assertEquals("/z", s.path);
+			assertNull(s.folder, "fsh saves where it mounts, not a folder");
 			assertEquals("MemoryFileSet", s.settings.getProperty("name"));
 			assertFalse(s.settings.containsKey(SavedConnections.FACTORY_KEY), "reserved keys are not settings");
 			assertNull(saved.find("nobody"));
@@ -390,15 +391,31 @@ public class TestSavedConnections {
 		Properties p = new Properties();
 		p.setProperty("host", "h");
 		p.setProperty("password", "@prompt:");
-		saved.write("moved", "sftp", p, "/x", "test");
+		saved.write("moved", "sftp", p, "/x", "/srv/docs", "test");
 		SavedConnections.Saved s = saved.find("moved");
 		assertEquals("sftp", s.factory);
 		assertEquals("/x", s.path);
+		assertEquals("/srv/docs", s.folder);
 		assertEquals("@prompt:", s.settings.getProperty("password"));
+		assertFalse(s.settings.containsKey(SavedConnections.FOLDER_KEY));
 
 		p.setProperty("password", "hunter2");
-		assertThrows(IOException.class, () -> saved.write("bad", "sftp", p, "/x", "test"));
+		assertThrows(IOException.class, () -> saved.write("bad", "sftp", p, "/x", null, "test"));
 		assertFalse(saved.exists("bad"));
-		assertThrows(IOException.class, () -> saved.write("a/b", "sftp", new Properties(), "/x", "test"));
+		assertThrows(IOException.class, () -> saved.write("a/b", "sftp", new Properties(), "/x", null, "test"));
+	}
+
+	@Test
+	public void aFolderInsideTheFileSystemIsKeptApartFromTheMountPath() throws IOException {
+		MemoryFileSourceFactory m = secretMemory(null, null, null);
+		try {
+			saved.save("docs", m.listRoots()[0], "/docs", "/home/me/docs", null, "test", new Scripted());
+			SavedConnections.Saved s = saved.find("docs");
+			assertEquals("/docs", s.path);
+			assertEquals("/home/me/docs", s.folder);
+			assertFalse(s.settings.containsKey(SavedConnections.FOLDER_KEY));
+		} finally {
+			m.disConnect();
+		}
 	}
 }

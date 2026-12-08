@@ -48,6 +48,12 @@ public final class SavedConnections {
 	public static final String FACTORY_KEY = "fsh.factory";
 	/** Reserved key: the path the file system was connected at. */
 	public static final String PATH_KEY = "fsh.path";
+	/**
+	 * Reserved key: the folder inside the file system a program that browses it (the files viewer)
+	 * shows. {@link #PATH_KEY} is where fsh mounts the file system in its tree, which is not a
+	 * folder of the file system; a connection saved by fsh has no folder (the viewer shows the root).
+	 */
+	public static final String FOLDER_KEY = "fsh.folder";
 	/** Reserved key: the name a connection saved to a file of the caller's choosing was given. */
 	public static final String NAME_KEY = "fsh.name";
 	/** Every reserved key starts with this; none is a setting of a file system. */
@@ -99,15 +105,22 @@ public final class SavedConnections {
 		public final String name;
 		/** The id of the file system. */
 		public final String factory;
-		/** The path it was connected at; may be null in a file written by hand. */
+		/** The path fsh mounts it at; may be null in a file written by hand. */
 		public final String path;
+		/** The folder inside the file system a browser shows; null if none was saved (show the root). */
+		public final String folder;
 		/** The settings, without the reserved keys. */
 		public final Properties settings;
 
 		public Saved(String name, String factory, String path, Properties settings) {
+			this(name, factory, path, null, settings);
+		}
+
+		public Saved(String name, String factory, String path, String folder, Properties settings) {
 			this.name = name;
 			this.factory = factory;
 			this.path = path;
+			this.folder = folder;
 			this.settings = settings;
 		}
 	}
@@ -157,9 +170,11 @@ public final class SavedConnections {
 			throw new IOException(file+" doesn't say which file system it is for (no "+FACTORY_KEY+" setting)");
 		}
 		String path = all.getProperty(PATH_KEY);
+		String folder = all.getProperty(FOLDER_KEY);
 		String saved = all.getProperty(NAME_KEY);
 		return new Saved(saved == null || saved.isBlank() ? name : saved.trim(), factory.trim(),
-				path == null || path.isBlank() ? null : path.trim(), settingsOf(all));
+				path == null || path.isBlank() ? null : path.trim(),
+				folder == null || folder.isBlank() ? null : folder.trim(), settingsOf(all));
 	}
 
 	/** The settings in props: everything except the reserved keys. */
@@ -291,6 +306,16 @@ public final class SavedConnections {
 	 * @throws IOException if it can't be written
 	 */
 	public void save(String name, FileSource mounted, String path, FileSource target, String comment, Asker asker) throws IOException {
+		save(name, mounted, path, null, target, comment, asker);
+	}
+
+	/**
+	 * As {@link #save(String, FileSource, String, FileSource, String, Asker)}, also keeping the
+	 * folder inside the file system that a browser shows ({@link #FOLDER_KEY}).
+	 *
+	 * @param folder the folder inside the file system, or null
+	 */
+	public void save(String name, FileSource mounted, String path, String folder, FileSource target, String comment, Asker asker) throws IOException {
 		FileSourceFactory factory = mounted.getFileSourceFactory();
 		if( factory == null ) {
 			throw new SaveRefused("the file system at "+path+" can't be saved: it has no factory");
@@ -377,7 +402,7 @@ public final class SavedConnections {
 			}
 		}
 
-		write(file, name, target != null, factory.getTypeId(), out, path, comment);
+		write(file, name, target != null, factory.getTypeId(), out, path, folder, comment);
 	}
 
 	/**
@@ -388,11 +413,12 @@ public final class SavedConnections {
 	 * @param name     the name to save it under; see {@link #checkName}
 	 * @param factory  the id of the file system
 	 * @param settings the connect settings, without the reserved keys
-	 * @param path     where it is connected
+	 * @param path     where fsh mounts it
+	 * @param folder   the folder inside the file system a browser shows, or null
 	 * @param comment  the first line of the file
 	 * @throws IOException if the name isn't valid, a secret is held as a value, or it can't be written
 	 */
-	public void write(String name, String factory, Properties settings, String path, String comment) throws IOException {
+	public void write(String name, String factory, Properties settings, String path, String folder, String comment) throws IOException {
 		String problem = checkName(name);
 		if( problem != null ) {
 			throw new IOException(problem);
@@ -405,14 +431,17 @@ public final class SavedConnections {
 				throw new IOException(k+" holds a secret as a value, which is never saved");
 			}
 		}
-		write(fileOf(name), name, false, factory, settings, path, comment);
+		write(fileOf(name), name, false, factory, settings, path, folder, comment);
 	}
 
-	private static void write(FileSource file, String name, boolean keepName, String factory, Properties settings, String path, String comment) throws IOException {
+	private static void write(FileSource file, String name, boolean keepName, String factory, Properties settings, String path, String folder, String comment) throws IOException {
 		Properties out = new Properties();
 		out.putAll(settings);
 		out.setProperty(FACTORY_KEY, factory);
 		out.setProperty(PATH_KEY, path);
+		if( folder != null ) {
+			out.setProperty(FOLDER_KEY, folder);
+		}
 		if( keepName ) {
 			// (a file isn't found by its name, so the name is kept in it)
 			out.setProperty(NAME_KEY, name);
