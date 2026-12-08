@@ -51,7 +51,7 @@ public final class SavedConnections {
 	/**
 	 * Reserved key: the folder inside the file system a program that browses it (the files viewer)
 	 * shows. {@link #PATH_KEY} is where fsh mounts the file system in its tree, which is not a
-	 * folder of the file system; a connection saved by fsh has no folder (the viewer shows the root).
+	 * folder of the file system; a connection saved by fsh has no folder (the viewer opens it in the folder the file system starts in).
 	 */
 	public static final String FOLDER_KEY = "fsh.folder";
 	/** Reserved key: the name a connection saved to a file of the caller's choosing was given. */

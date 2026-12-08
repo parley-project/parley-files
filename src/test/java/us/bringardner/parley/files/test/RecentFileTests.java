@@ -233,4 +233,18 @@ public class RecentFileTests {
 				new IvParameterSpec("1234567812345678".getBytes(StandardCharsets.US_ASCII)));
 		return Base64.getEncoder().encodeToString(cipher.doFinal(text.getBytes(StandardCharsets.UTF_8)));
 	}
+
+	@Test
+	public void anEntryWithNoPathOpensInTheFolderTheFileSystemStartsIn() throws Exception {
+		RecentFile entry = RecentFile.of(StartFolderFactory.ID, new Properties(), "");
+		FileSource file = entry.getFile();
+		assertEquals("/home/me", file.getCanonicalPath());
+		assertEquals("", new RecentFile(entry.toString()).getPath(), "an entry with no path is saved and read back as one");
+	}
+
+	@Test
+	public void anEntryWithAPathOpensThere() throws Exception {
+		RecentFile entry = RecentFile.of(StartFolderFactory.ID, new Properties(), "/elsewhere");
+		assertEquals("/elsewhere", entry.getFile().getCanonicalPath());
+	}
 }

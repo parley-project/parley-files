@@ -188,7 +188,8 @@ public class RecentFile {
 			if( !f.connect(prop)) {
 				throw new IOException("Can't connect to "+id+" for "+path);
 			}
-			filex = f.createFileSource(path);
+			// no path: the folder the file system starts in (a user's home on a server that gives one)
+			filex = path == null || path.isEmpty() ? f.getCurrentDirectory() : f.createFileSource(path);
 		}
 
 		return filex;
