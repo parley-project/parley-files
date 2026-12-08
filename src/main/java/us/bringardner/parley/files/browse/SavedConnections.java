@@ -292,9 +292,13 @@ public final class SavedConnections {
 	 */
 	public void save(String name, FileSource mounted, String path, FileSource target, String comment, Asker asker) throws IOException {
 		FileSourceFactory factory = mounted.getFileSourceFactory();
-		Properties props = factory == null ? null : factory.getConnectProperties();
-		if( props == null || props.isEmpty()) {
-			throw new SaveRefused("the file system at "+path+" has no connection settings to save");
+		if( factory == null ) {
+			throw new SaveRefused("the file system at "+path+" can't be saved: it has no factory");
+		}
+		// (a file system may need no settings, such as the computer's own)
+		Properties props = factory.getConnectProperties();
+		if( props == null ) {
+			props = new Properties();
 		}
 
 		// what is written, with a secret held as a value turned into a reference
@@ -373,9 +377,43 @@ public final class SavedConnections {
 			}
 		}
 
-		out.setProperty(FACTORY_KEY, factory.getTypeId());
+		write(file, name, target != null, factory.getTypeId(), out, path, comment);
+	}
+
+	/**
+	 * Writes a connection whose settings are already safe to save, without asking anything: for
+	 * a program that moves connections it already holds (the files viewer's old favorites). A
+	 * secret setting must be empty or a reference such as {@code @prompt:}, never a value.
+	 *
+	 * @param name     the name to save it under; see {@link #checkName}
+	 * @param factory  the id of the file system
+	 * @param settings the connect settings, without the reserved keys
+	 * @param path     where it is connected
+	 * @param comment  the first line of the file
+	 * @throws IOException if the name isn't valid, a secret is held as a value, or it can't be written
+	 */
+	public void write(String name, String factory, Properties settings, String path, String comment) throws IOException {
+		String problem = checkName(name);
+		if( problem != null ) {
+			throw new IOException(problem);
+		}
+		FileSourceFactory f = FileSourceFactory.getFileSourceFactory(factory);
+		for(String k : settings.stringPropertyNames()) {
+			String v = settings.getProperty(k);
+			boolean secret = f != null ? f.isSecretProperty(k) : FileSourceFactory.looksLikeSecret(k);
+			if( secret && !v.isEmpty() && !CredentialRef.isReference(v)) {
+				throw new IOException(k+" holds a secret as a value, which is never saved");
+			}
+		}
+		write(fileOf(name), name, false, factory, settings, path, comment);
+	}
+
+	private static void write(FileSource file, String name, boolean keepName, String factory, Properties settings, String path, String comment) throws IOException {
+		Properties out = new Properties();
+		out.putAll(settings);
+		out.setProperty(FACTORY_KEY, factory);
 		out.setProperty(PATH_KEY, path);
-		if( target != null ) {
+		if( keepName ) {
 			// (a file isn't found by its name, so the name is kept in it)
 			out.setProperty(NAME_KEY, name);
 		}

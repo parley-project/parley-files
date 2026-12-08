@@ -384,4 +384,21 @@ public class TestSavedConnections {
 		assertEquals("@keychain:parley/x", r.getProperties().getProperty("password"));
 		assertTrue(r.getMissingSecrets().isEmpty(), "a reference needs no prompt");
 	}
+
+	@Test
+	public void writeSavesWhatIsAlreadySafe() throws IOException {
+		Properties p = new Properties();
+		p.setProperty("host", "h");
+		p.setProperty("password", "@prompt:");
+		saved.write("moved", "sftp", p, "/x", "test");
+		SavedConnections.Saved s = saved.find("moved");
+		assertEquals("sftp", s.factory);
+		assertEquals("/x", s.path);
+		assertEquals("@prompt:", s.settings.getProperty("password"));
+
+		p.setProperty("password", "hunter2");
+		assertThrows(IOException.class, () -> saved.write("bad", "sftp", p, "/x", "test"));
+		assertFalse(saved.exists("bad"));
+		assertThrows(IOException.class, () -> saved.write("a/b", "sftp", new Properties(), "/x", "test"));
+	}
 }
