@@ -15,3 +15,4 @@ parley.credentials.*.keyStore
 parley.credentials.*.*.keyStore
 parley.files.windows.groupSid
 parley.files.windows.otherSid
+parley.fsh.connections.path
