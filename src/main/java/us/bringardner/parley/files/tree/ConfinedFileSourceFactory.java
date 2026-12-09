@@ -45,12 +45,13 @@ import us.bringardner.parley.files.FileSourceTree;
 public class ConfinedFileSourceFactory extends FileSourceFactory {
 
 	private static final long serialVersionUID = 1L;
-	public static final String FACTORY_ID = "confined";
+	public static final String FACTORY_ID = "folder";
 
 	private final FileSource folder;
 	private final String folderCanonical;
 	private final long quotaBytes;
 	private final boolean readOnly;
+	private final String label;
 	private final FileSourceTree view = new View();
 	private final FileSource root;
 	private volatile FileSource current;
@@ -61,6 +62,13 @@ public class ConfinedFileSourceFactory extends FileSourceFactory {
 	 * @param readOnly nothing in it can be changed
 	 */
 	public ConfinedFileSourceFactory(FileSource folder, long quotaBytes, boolean readOnly) throws IOException {
+		this(folder, quotaBytes, readOnly, null);
+	}
+
+	/**
+	 * @param label what a browser shows for it ("home" shows as folder:home), or null for just "folder"
+	 */
+	public ConfinedFileSourceFactory(FileSource folder, long quotaBytes, boolean readOnly, String label) throws IOException {
 		if( folder == null || !folder.isDirectory() ) {
 			throw new IOException("A confined file system needs a folder: "+folder);
 		}
@@ -68,6 +76,7 @@ public class ConfinedFileSourceFactory extends FileSourceFactory {
 		this.folderCanonical = folder.getCanonicalPath();
 		this.quotaBytes = Math.max(0, quotaBytes);
 		this.readOnly = readOnly;
+		this.label = label == null || label.isBlank() ? null : label.trim();
 		this.root = new ConfinedFileSource(this, view, "/", folder);
 		this.current = root;
 	}
@@ -300,7 +309,7 @@ public class ConfinedFileSourceFactory extends FileSourceFactory {
 
 	@Override
 	public String getTitle() {
-		return "Folder";
+		return label == null ? FACTORY_ID : FACTORY_ID+":"+label;
 	}
 
 	@Override

@@ -228,4 +228,12 @@ public class ConfinedFileSourceTest {
 	public void itNeedsAFolder() throws Exception {
 		assertThrows(IOException.class, () -> new ConfinedFileSourceFactory(FileSource.of(new File(folder(), "a.txt"))));
 	}
+
+	@Test
+	public void theTitleIsWhatABrowserShows() throws Exception {
+		File dir = folder();
+		assertEquals("folder", new ConfinedFileSourceFactory(FileSource.of(dir)).getTitle());
+		assertEquals("folder:home", new ConfinedFileSourceFactory(FileSource.of(dir), 0, false, "home").getTitle());
+		assertEquals("folder", new ConfinedFileSourceFactory(FileSource.of(dir), 0, false, " ").getTitle());
+	}
 }
