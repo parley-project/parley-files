@@ -6,6 +6,10 @@
 
 - **`ConfinedFileSourceFactory`** and **`ConfinedFileSource`** (package `tree`): a folder of any file system as a file system of its own. Its path is `/`; `..` never goes above it; a file or link in it whose real location is outside it can't be opened by name and is left out of listings; symbolic links can't be made in it; its temp directory is `/tmp` in the folder. Options: read only, and a size limit (the bytes under the folder, counted when a file is opened for writing and as it is written).
 
+### Fixed (2026-12-09: confined folders)
+
+- A `ConfinedFileSource` no longer gives out its real file. `getCanonicalFile()` returned the unconfined local file (with the server's real path), and `toPath()`, `toURI()` and `toURL()` named the real file. Now `getCanonicalFile()` is the same file at its path in the folder, `toPath()` and `toURI()` are over the confined file (so they stay in the folder and show only the folder's paths), and `toURL()` throws `MalformedURLException` (a URL names a file system by type and settings, which a folder's real top is not).
+
 ### Added (2026-12-08: saved connections)
 
 - **`SavedConnections`** (package `browse`): connections saved by name, one properties file per connection in

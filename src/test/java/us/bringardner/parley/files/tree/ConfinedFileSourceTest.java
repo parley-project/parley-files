@@ -236,4 +236,40 @@ public class ConfinedFileSourceTest {
 		assertEquals("folder:home", new ConfinedFileSourceFactory(FileSource.of(dir), 0, false, "home").getTitle());
 		assertEquals("folder", new ConfinedFileSourceFactory(FileSource.of(dir), 0, false, " ").getTitle());
 	}
+
+	@Test
+	public void noMethodShowsTheRealPathOrGivesAFileOutsideTheFolder() throws Exception {
+		File dir = folder();
+		String real = dir.getCanonicalPath();
+		FileSource top = open(dir, 0, false).root();
+		for(FileSource f : new FileSource[] {top, top.getChild("a.txt"), top.getChild("sub").getChild("b.txt"), top.getChild("sub").getChild("missing")}) {
+			String where = f.getAbsolutePath();
+			assertFalse(where.contains(real), where);
+			assertEquals(where, f.getCanonicalPath());
+			assertEquals(where, f.getPath());
+			assertFalse(f.toString().contains(real), f.toString());
+
+			// the canonical file is the same file in the folder, still confined
+			FileSource canonical = f.getCanonicalFile();
+			assertTrue(canonical instanceof ConfinedFileSource, canonical.getClass().getName());
+			assertEquals(where, canonical.getAbsolutePath());
+			assertEquals(f.exists(), canonical.exists());
+			if( !where.equals("/") ) {
+				assertEquals(f.getParentFile().getAbsolutePath(), canonical.getParentFile().getAbsolutePath());
+			}
+			assertNull(top.getParentFile());
+			assertEquals("/", canonical.getAbsoluteFile().getFileSourceFactory().createFileSource("/..").getAbsolutePath());
+
+			// a path and a URI over it are the folder's, and a URL can't be made
+			java.nio.file.Path path = f.toPath();
+			assertFalse(path.toString().contains(real), path.toString());
+			assertEquals(where, path.toString());
+			assertFalse(f.toURI().toString().contains(real), f.toURI().toString());
+			assertThrows(java.net.MalformedURLException.class, f::toURL);
+		}
+		// it can be read through its path, and a path over the top has no way out
+		assertEquals("hello", new String(Files.readAllBytes(top.getChild("a.txt").toPath()), StandardCharsets.UTF_8));
+		assertFalse(Files.exists(top.getChild("sub").toPath().resolve("../../secret.txt")));
+		assertEquals("/", top.getChild("sub").getCanonicalFile().getParentFile().getAbsolutePath());
+	}
 }

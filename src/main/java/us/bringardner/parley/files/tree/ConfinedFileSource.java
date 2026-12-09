@@ -97,6 +97,29 @@ public class ConfinedFileSource extends DelegatingFileSource {
 		return factory.virtualOf(real().getCanonicalPath());
 	}
 
+	/** the same file at its path in the folder (not the real file, which isn't confined) */
+	@Override
+	public FileSource getCanonicalFile() throws IOException {
+		return factory.createFileSource(getCanonicalPath());
+	}
+
+	/** a path over this file, so it stays in the folder (not a path of the real file) */
+	@Override
+	public java.nio.file.Path toPath() {
+		return new us.bringardner.parley.files.java.file.FileSourcePath(this);
+	}
+
+	@Override
+	public java.net.URI toURI() {
+		return toPath().toUri();
+	}
+
+	/** a URL names its file system by type and settings, and the folder's real top is neither */
+	@Override
+	public java.net.URL toURL() throws java.net.MalformedURLException {
+		throw new java.net.MalformedURLException(path+": a file of a confined folder has no URL");
+	}
+
 	@Override
 	public FileSource getLinkedTo() throws IOException {
 		FileSource to = real().getLinkedTo();
