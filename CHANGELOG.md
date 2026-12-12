@@ -2,6 +2,10 @@
 
 ## parley-files 2.0.0 (unreleased)
 
+### Changed (2026-12-12: PrincipalCache uses the shared ExpiringCache)
+
+- The cache of owner and group names by numeric id (FTP LIST, MLSD) now uses `us.bringardner.parley.core.cache.ExpiringCache`. A name is still reused for 60 seconds and at most 4,096 ids are kept for each kind, but when the limit is reached the id used least recently is dropped, where before every name was dropped at once and the next listing looked them all up again. The lifetime now uses the monotonic clock, so a change to the system time no longer shifts it. A name that is not found is still not kept.
+
 ### Added (2026-12-08: confined folders)
 
 - **`ConfinedFileSourceFactory`** and **`ConfinedFileSource`** (package `tree`): a folder of any file system as a file system of its own. Its path is `/`; `..` never goes above it; a file or link in it whose real location is outside it can't be opened by name and is left out of listings; symbolic links can't be made in it; its temp directory is `/tmp` in the folder. Options: read only, and a size limit (the bytes under the folder, counted when a file is opened for writing and as it is written).

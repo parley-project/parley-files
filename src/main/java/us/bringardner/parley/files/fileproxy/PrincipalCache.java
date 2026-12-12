@@ -27,8 +27,9 @@ import java.nio.file.attribute.GroupPrincipal;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.UserPrincipal;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
+import java.util.concurrent.TimeUnit;
+
+import us.bringardner.parley.core.cache.ExpiringCache;
 
 /**
  * Owner and group names by numeric id (BJL-31).
@@ -47,21 +48,13 @@ final class PrincipalCache {
 
 	/** How long a looked up name is reused */
 	static final long TTL_MS = 60_000;
-	/** At most this many ids per kind; the cache is emptied when it grows past it */
+	/** At most this many ids per kind; past it the one used least recently is dropped */
 	static final int MAX_ENTRIES = 4096;
 
-	private static final class Entry<P> {
-		final P principal;
-		final long expires;
+	private static final long TTL_NANOS = TimeUnit.MILLISECONDS.toNanos(TTL_MS);
 
-		Entry(P principal, long expires) {
-			this.principal = principal;
-			this.expires = expires;
-		}
-	}
-
-	private static final ConcurrentHashMap<Integer, Entry<UserPrincipal>> USERS = new ConcurrentHashMap<>();
-	private static final ConcurrentHashMap<Integer, Entry<GroupPrincipal>> GROUPS = new ConcurrentHashMap<>();
+	private static final ExpiringCache<Integer, UserPrincipal> USERS = new ExpiringCache<>(MAX_ENTRIES);
+	private static final ExpiringCache<Integer, GroupPrincipal> GROUPS = new ExpiringCache<>(MAX_ENTRIES);
 	private static volatile boolean unixView = true;
 
 	private PrincipalCache() {
@@ -75,13 +68,7 @@ final class PrincipalCache {
 		if( uid == null ) {
 			return Files.getOwner(path, LinkOption.NOFOLLOW_LINKS);
 		}
-		return lookup(USERS, uid, () -> {
-			try {
-				return Files.getOwner(path, LinkOption.NOFOLLOW_LINKS);
-			} catch (IOException e) {
-				throw new java.io.UncheckedIOException(e);
-			}
-		});
+		return lookup(USERS, uid, id -> Files.getOwner(path, LinkOption.NOFOLLOW_LINKS));
 	}
 
 	/**
@@ -93,13 +80,7 @@ final class PrincipalCache {
 		if( gid == null ) {
 			return readGroup(path);
 		}
-		return lookup(GROUPS, gid, () -> {
-			try {
-				return readGroup(path);
-			} catch (IOException e) {
-				throw new java.io.UncheckedIOException(e);
-			}
-		});
+		return lookup(GROUPS, gid, id -> readGroup(path));
 	}
 
 	private static GroupPrincipal readGroup(Path path) throws IOException {
@@ -125,25 +106,9 @@ final class PrincipalCache {
 		}
 	}
 
-	private static <P> P lookup(ConcurrentHashMap<Integer, Entry<P>> cache, Integer id, Supplier<P> load) throws IOException {
-		long now = System.currentTimeMillis();
-		Entry<P> e = cache.get(id);
-		if( e != null && e.expires > now ) {
-			return e.principal;
-		}
-		P p;
-		try {
-			p = load.get();
-		} catch (java.io.UncheckedIOException ex) {
-			throw ex.getCause();
-		}
-		if( p != null ) {
-			if( cache.size() >= MAX_ENTRIES ) {
-				cache.clear();
-			}
-			cache.put(id, new Entry<>(p, now + TTL_MS));
-		}
-		return p;
+	/** A name found is kept for TTL_MS; no name (null) is not kept, so it is looked up again. */
+	private static <P> P lookup(ExpiringCache<Integer, P> cache, Integer id, ExpiringCache.Loader<Integer, P, IOException> load) throws IOException {
+		return cache.get(id, TTL_NANOS, 0, load);
 	}
 
 	/** Forget every cached name (for tests). */
