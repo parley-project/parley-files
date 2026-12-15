@@ -158,6 +158,10 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	private final transient boolean atomicReplace;
 	/** counts every change made through this file system, so a read that was in flight during a change keeps nothing */
 	private final AtomicLong changes = new AtomicLong();
+	/** counts the changes that make kept folder names wrong (not the files that are sent, which are followed by {@link #sentLog}) */
+	private final AtomicLong structure = new AtomicLong();
+	/** the files that were sent lately, so that names loaded while files were sent can be completed */
+	private final transient SentLog sentLog = new SentLog();
 
 	/**
 	 * @param backing the folder that is kept; it is the top of this file system
@@ -496,12 +500,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		if( kept != null ) {
 			names = kept.value();
 		} else {
-			long generation = listings.generation();
-			long stamp = changes.get();
-			names = real.list();
-			if( names != null && changes.get() == stamp ) {
-				listings.put(path, names, ExpiringCache.FOREVER_NANOS, generation);
-			}
+			names = loadNames(path, real);
 		}
 		if( names == null || behind == null ) {
 			return names;
@@ -552,10 +551,21 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		changes.incrementAndGet();
 		// (the file is in the backing file system now)
 		absent.remove(path);
+		sentLog.add(path);
 		bigFolders.remove(path);
 		String parent = VirtualFileSourceFactory.parentPath(path);
 		if( parent != null ) {
-			listings.remove(parent);
+			// (the names kept for the folder gain this file's name, instead of being dropped and loaded again: many
+			// writers in one folder would otherwise list it again for every file that is sent)
+			ExpiringCache.Kept<String[]> kept = listings.get(parent);
+			if( kept != null ) {
+				String name = path.substring(path.lastIndexOf('/')+1);
+				if( !java.util.Arrays.asList(kept.value()).contains(name) ) {
+					String [] more = java.util.Arrays.copyOf(kept.value(), kept.value().length+1);
+					more[more.length-1] = name;
+					listings.put(parent, more, ExpiringCache.FOREVER_NANOS, listings.generation());
+				}
+			}
 		}
 		if( latest ) {
 			try {
@@ -625,18 +635,13 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			// (a folder that does not exist has no names)
 			return null;
 		}
-		long generation = listings.generation();
-		long stamp = changes.get();
-		String [] names = real.list();
+		String [] names = loadNames(path, real);
 		if( names == null ) {
 			return null;
 		}
 		if( names.length > MAX_NAMES_FOR_NEW_FILES ) {
 			bigFolders.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, bigFolders.generation());
 			return null;
-		}
-		if( changes.get() == stamp ) {
-			listings.put(path, names, ExpiringCache.FOREVER_NANOS, generation);
 		}
 		return names;
 	}
@@ -760,18 +765,13 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			System.arraycopy(base, 0, all, 0, base.length);
 			System.arraycopy(mine, 0, all, base.length, mine.length);
 			behind.put(path, all);
-			// (queuing content does not change what the backing file system holds, so a file seen not to exist still does not)
-			boolean wasAbsent = knownAbsent(path);
-			String parent = VirtualFileSourceFactory.parentPath(path);
-			ExpiringCache.Kept<String[]> names = parent == null ? null : listings.get(parent);
-			changed(path);
-			if( names != null && listings.get(parent) == null ) {
-				// (the names kept for the folder are the backing file system's, and queuing changes none; the file is added when listed)
-				listings.put(parent, names.value(), ExpiringCache.FOREVER_NANOS, listings.generation());
+			// (queuing content changes nothing in the backing file system, so what is kept about its names, folders and
+			// absent files stays; only what is kept of this file's content goes)
+			if( knownAbsent(path) ) {
+				behind.markNew(path);
 			}
-			if( wasAbsent ) {
-				absent.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, absent.generation());
-			}
+			changes.incrementAndGet();
+			content.remove(path);
 		}
 
 		/** sends what was written to the backing file system and makes it durable: the file is no longer waiting */
@@ -806,9 +806,71 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		}
 	}
 
+	/** the paths of the last files that were sent; a circular buffer */
+	private static final class SentLog {
+		private final String [] paths = new String[4096];
+		private long count;
+
+		synchronized long add(String path) {
+			paths[(int) (count % paths.length)] = path;
+			return ++count;
+		}
+
+		synchronized long count() {
+			return count;
+		}
+
+		/** @return the paths sent after count was read, or null if so many were sent that some are lost */
+		synchronized java.util.List<String> since(long from) {
+			if( count-from > paths.length ) {
+				return null;
+			}
+			java.util.List<String> ret = new java.util.ArrayList<>();
+			for(long n = from; n < count; n++) {
+				ret.add(paths[(int) (n % paths.length)]);
+			}
+			return ret;
+		}
+	}
+
+	/**
+	 * Reads the names in a folder and keeps them. Files that were sent while it was read are added, as the read may or
+	 * may not have seen them; the names are not kept if something else changed the folder meanwhile.
+	 */
+	private String [] loadNames(String path, FileSource real) throws IOException {
+		long generation = listings.generation();
+		long mark = structure.get();
+		long sentBefore = sentLog.count();
+		String [] names = real.list();
+		if( names == null || structure.get() != mark ) {
+			return names;
+		}
+		java.util.List<String> sent = sentLog.since(sentBefore);
+		if( sent == null ) {
+			return names;
+		}
+		java.util.Set<String> all = null;
+		for(String p : sent) {
+			if( path.equals(VirtualFileSourceFactory.parentPath(p)) ) {
+				if( all == null ) {
+					all = new java.util.LinkedHashSet<>(java.util.Arrays.asList(names));
+				}
+				all.add(p.substring(p.lastIndexOf('/')+1));
+			}
+		}
+		if( all != null ) {
+			names = all.toArray(new String[0]);
+		}
+		if( names.length <= MAX_NAMES_FOR_NEW_FILES && structure.get() == mark ) {
+			listings.put(path, names, ExpiringCache.FOREVER_NANOS, generation);
+		}
+		return names;
+	}
+
 	/** what is kept for a file or folder that was just changed, and for the folder it is in, is forgotten */
 	void changed(String path) {
 		changes.incrementAndGet();
+		structure.incrementAndGet();
 		content.remove(path);
 		listings.remove(path);
 		folders.remove(path);
@@ -837,6 +899,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	/** something changed that can't be followed path by path (a folder was moved), so everything is forgotten */
 	void changedEverywhere() {
 		changes.incrementAndGet();
+		structure.incrementAndGet();
 		content.clear();
 		listings.clear();
 		folders.clear();

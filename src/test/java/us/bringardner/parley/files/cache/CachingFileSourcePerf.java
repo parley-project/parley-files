@@ -220,6 +220,40 @@ public class CachingFileSourcePerf {
 			}
 		});
 
+		report("16 threads write own files", 16, 1000, 4<<20, null, (fs, id) -> {
+			Random rnd = new Random(20+id);
+			for(int i = 0; i < 50*scale; i++) {
+				put(fs.getChild("t"+id+"-"+i), bytes(rnd, 1024));
+			}
+		});
+
+		report("16 threads overwrite own file", 16, 1000, 4<<20, null, (fs, id) -> {
+			Random rnd = new Random(40+id);
+			for(int i = 0; i < 100*scale; i++) {
+				put(fs.getChild("o"+id), bytes(rnd, 1024));
+			}
+		});
+
+		report("16 threads read 100 hot files", 16, 1000, 4<<20, fill, (fs, id) -> {
+			for(int pass = 0; pass < 5*scale; pass++) {
+				for(int i = 0; i < 100; i++) {
+					get(fs.getChild("h"+i));
+				}
+			}
+		});
+
+		report("16 threads 50% read 50% write", 16, 1000, 4<<20, fill, (fs, id) -> {
+			Random rnd = new Random(60+id);
+			for(int i = 0; i < 100*scale; i++) {
+				FileSource f = fs.getChild("h"+rnd.nextInt(100));
+				if( rnd.nextBoolean() ) {
+					put(f, bytes(rnd, 2048));
+				} else {
+					get(f);
+				}
+			}
+		});
+
 		report("write 4 MiB file in 64 KiB pieces", 1, 1000, 8<<20, null, (fs, id) -> {
 			byte [] piece = bytes(new Random(5), 64<<10);
 			try (OutputStream out = fs.getChild("big").getOutputStream(false)) {

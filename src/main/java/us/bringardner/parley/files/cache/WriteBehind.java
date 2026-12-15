@@ -98,6 +98,8 @@ final class WriteBehind {
 	private final Set<String> unsynced = new LinkedHashSet<>();
 	/** hidden files that a send started and did not finish; guarded by flushLock */
 	private final Set<FileSource> strays = new LinkedHashSet<>();
+	/** queued files that were seen not to exist in the backing file system; a set that is not limited, as the files that wait are */
+	private final Set<String> fresh = java.util.concurrent.ConcurrentHashMap.newKeySet();
 	private static final String TEMP_SUFFIX = ".cache-new";
 
 	WriteBehind(CachingFileSourceFactory owner, long flushIntervalMillis, long maxDirtyBytes, int retryLimit) {
@@ -381,6 +383,7 @@ final class WriteBehind {
 			}
 			throw e;
 		}
+		fresh.remove(path);
 		boolean sentLatest;
 		lock.lock();
 		try {
@@ -408,6 +411,11 @@ final class WriteBehind {
 		}
 	}
 
+	/** a file that is queued was seen not to exist in the backing file system, so it is written in place */
+	void markNew(String path) {
+		fresh.add(path);
+	}
+
 	/** the name of the hidden file a replace is written to before it is renamed over the file (see {@link #hidden}) */
 	static String tempNameOf(String name) {
 		return "."+name+TEMP_SUFFIX;
@@ -427,7 +435,7 @@ final class WriteBehind {
 	private void write(String path, FileSource real, byte [] data, boolean durable) throws IOException {
 		// (a file that was read or sent before is known to exist, which saves asking)
 		boolean oneStep = owner.canReplaceInOneStep() && real.getParentFile() != null
-				&& (owner.knownToExist(path) || (!owner.knownAbsent(path) && real.exists()));
+				&& !fresh.contains(path) && (owner.knownToExist(path) || (!owner.knownAbsent(path) && real.exists()));
 		if( !oneStep ) {
 			try (OutputStream out = real.getOutputStream(false)) {
 				out.write(data);

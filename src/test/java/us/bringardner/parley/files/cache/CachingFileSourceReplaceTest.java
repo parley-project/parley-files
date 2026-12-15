@@ -129,4 +129,47 @@ public class CachingFileSourceReplaceTest {
 			fs.disConnect();
 		}
 	}
+
+	@Test
+	public void manyWritersInOneFolderDoNotListItAgainForEveryFile() throws Exception {
+		File dir = Files.createTempDirectory(temp.toPath(), "r").toFile();
+		FileSource raw = FileSource.of(dir);
+		FaultPlan plan = new FaultPlan(1);
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(FaultyFileSource.of(raw, plan), 1000, 1024, null,
+				WriteMode.BEHIND, 5, 1<<20, 100_000, false, 5000);
+		try {
+			plan.resetCounts();
+			plan.setLatencyMillis(2);
+			int threads = 8;
+			Thread [] all = new Thread [threads];
+			Throwable [] failure = new Throwable [1];
+			for(int t = 0; t < threads; t++) {
+				int id = t;
+				all[t] = new Thread(() -> {
+					try {
+						for(int i = 0; i < 40; i++) {
+							write(fs.createFileSource("/t"+id+"-"+i), new byte [] {(byte) i});
+						}
+					} catch (Throwable e) {
+						failure[0] = e;
+					}
+				});
+				all[t].start();
+			}
+			for(Thread th : all) {
+				th.join();
+			}
+			assertNull(failure[0]);
+			plan.setLatencyMillis(0);
+			fs.sync();
+			assertEquals(threads*40, raw.list().length);
+			assertEquals(threads*40, fs.root().list().length);
+			// (each writer may load the names once while the first loads are under way; after that they are kept)
+			assertTrue(plan.count("list") <= 2*threads+2, "listings: "+plan.count("list"));
+			assertTrue(plan.count("stat") <= 2*threads+2, "stat calls: "+plan.count("stat"));
+		} finally {
+			plan.setLatencyMillis(0);
+			fs.disConnect();
+		}
+	}
 }
