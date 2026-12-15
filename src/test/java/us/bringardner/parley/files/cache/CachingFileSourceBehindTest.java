@@ -527,6 +527,9 @@ public class CachingFileSourceBehindTest {
 		p.setProperty("maxCachedFiles", "7");
 		p.setProperty("maxFileBytes", "99");
 		p.setProperty("label", "mine");
+		p.setProperty("flushRetryLimit", "3");
+		p.setProperty("revalidate", "true");
+		p.setProperty("revalidateInterval", "750");
 		CachingFileSourceFactory set = CachingFileSourceFactory.of(dir, p);
 		opened.add(set);
 		assertEquals(WriteMode.THROUGH, set.getWriteMode());
@@ -534,6 +537,9 @@ public class CachingFileSourceBehindTest {
 		assertEquals(2048, set.getMaxDirtyBytes());
 		assertEquals(7, set.getMaxCachedFiles());
 		assertEquals(99, set.getMaxFileBytes());
+		assertEquals(3, set.getFlushRetryLimit());
+		assertTrue(set.isRevalidate());
+		assertEquals(750, set.getRevalidateIntervalMillis());
 		assertEquals("cache:mine", set.getTitle());
 		assertEquals("mine", set.getConnectProperties().getProperty("label"));
 
@@ -552,5 +558,144 @@ public class CachingFileSourceBehindTest {
 		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "flushInterval");
 		bad.setProperty("flushInterval", "0");
 		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "flushInterval 0");
+		bad.setProperty("flushInterval", "5");
+		bad.setProperty("revalidate", "maybe");
+		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "revalidate");
+		bad.setProperty("revalidate", "false");
+		bad.setProperty("flushRetryLimit", "-1");
+		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "flushRetryLimit");
+		bad.setProperty("flushRetryLimit", "1");
+		bad.setProperty("revalidateInterval", "0");
+		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "revalidateInterval");
+	}
+
+	private static void waitUntil(java.util.function.BooleanSupplier done, String what) throws InterruptedException {
+		long end = System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+		while( !done.getAsBoolean() && System.nanoTime() < end ) {
+			Thread.sleep(10);
+		}
+		assertTrue(done.getAsBoolean(), what);
+	}
+
+	@Test
+	public void theDelayBetweenRetriesDoublesUpToAMinute() {
+		long second = TimeUnit.SECONDS.toNanos(1);
+		assertEquals(second, WriteBehind.retryDelayNanos(second, 0));
+		assertEquals(second, WriteBehind.retryDelayNanos(second, 1));
+		assertEquals(2*second, WriteBehind.retryDelayNanos(second, 2));
+		assertEquals(4*second, WriteBehind.retryDelayNanos(second, 3));
+		assertEquals(32*second, WriteBehind.retryDelayNanos(second, 6));
+		assertEquals(60*second, WriteBehind.retryDelayNanos(second, 7));
+		assertEquals(60*second, WriteBehind.retryDelayNanos(second, 1000));
+		// (an interval longer than the cap is never shortened)
+		assertEquals(600*second, WriteBehind.retryDelayNanos(600*second, 5));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"memory", "local"})
+	public void aSendThatFailsIsTriedAgainAndWhenItWorksNothingIsLost(String kind) throws Exception {
+		FileSource dir = backing(kind);
+		CachingFileSourceFactory fs = open(dir, 20, 1024*1024);
+		assertTrue(fs.createFileSource("/sub").mkdir());
+		write(fs.createFileSource("/sub/n.txt"), "n");
+		FileSource sub = dir.getChild("sub");
+		assertTrue(sub.delete());
+
+		// (the thread tries, fails and tries again, so the file is still waiting)
+		Thread.sleep(300);
+		assertEquals(1, fs.getDirtyFileCount());
+		assertFalse(fs.isStopped());
+		assertEquals("n", read(fs.createFileSource("/sub/n.txt")));
+
+		assertTrue(sub.mkdir());
+		waitUntil(() -> fs.getDirtyFileCount() == 0, "it was sent when the folder was back");
+		assertEquals("n", read(sub.getChild("n.txt")));
+		assertFalse(fs.isStopped());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"memory", "local"})
+	public void afterTheRetryLimitTheCacheStopsForGood(String kind) throws Exception {
+		FileSource dir = backing(kind);
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir, 1000, 4L*1024*1024, null, WriteMode.BEHIND, 10, 1024*1024,
+				2, false, 5000);
+		assertTrue(fs.createFileSource("/sub").mkdir());
+		write(fs.createFileSource("/sub/n.txt"), "n");
+		write(fs.createFileSource("/o.txt"), "o");
+		assertTrue(dir.getChild("sub").delete());
+
+		// (the first try and two more fail, and then it stops)
+		waitUntil(fs::isStopped, "it stopped");
+		assertThrows(IOException.class, () -> write(fs.createFileSource("/p.txt"), "p"));
+		assertThrows(IOException.class, fs::sync);
+		assertThrows(IOException.class, () -> fs.createFileSource("/q.txt").createNewFile());
+		assertEquals(2, fs.getDirtyFileCount(), "what waited is kept in memory");
+		assertEquals("n", read(fs.createFileSource("/sub/n.txt")));
+		assertEquals("o", read(fs.createFileSource("/o.txt")));
+		assertFalse(dir.getChild("o.txt").exists());
+
+		assertThrows(IOException.class, fs::disConnect);
+		assertFalse(flushThreadAlive(), "the thread has ended");
+	}
+
+	@Test
+	public void aRetryLimitOfZeroStopsAtTheFirstFailure() throws Exception {
+		FileSource dir = backing("local");
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir, 1000, 4L*1024*1024, null, WriteMode.BEHIND, LONG, 1024*1024,
+				0, false, 5000);
+		assertTrue(fs.createFileSource("/sub").mkdir());
+		write(fs.createFileSource("/sub/n.txt"), "n");
+		assertTrue(dir.getChild("sub").delete());
+		assertThrows(IOException.class, fs::sync);
+		assertTrue(fs.isStopped());
+		assertThrows(IOException.class, fs::disConnect);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"memory", "local"})
+	public void aFileChangedByAnotherWriterIsSeenWhenRevalidateIsOn(String kind) throws Exception {
+		FileSource dir = backing(kind);
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir, 1000, 4L*1024*1024, null, WriteMode.BEHIND, LONG, 1024*1024,
+				10, true, 1000);
+		opened.add(fs);
+		FileSource old = fs.createFileSource("/old.txt");
+		assertEquals("old", read(old));
+
+		write(dir.getChild("old.txt"), "changed outside");
+		assertEquals("old", read(old), "trusted until the interval has passed");
+		Thread.sleep(1100);
+		assertEquals("changed outside", read(old));
+
+		// (a file this cache sent is checked the same way)
+		write(old, "ours");
+		fs.sync();
+		assertEquals("ours", read(old));
+		write(dir.getChild("old.txt"), "theirs, longer");
+		Thread.sleep(1100);
+		assertEquals("theirs, longer", read(old));
+
+		// (a file that waits is never reloaded: it is the newest)
+		write(old, "waiting");
+		write(dir.getChild("old.txt"), "outside again");
+		Thread.sleep(1100);
+		assertEquals("waiting", read(old));
+		fs.sync();
+
+		// (a file that is gone can't be read)
+		assertTrue(dir.getChild("old.txt").delete());
+		Thread.sleep(1100);
+		assertThrows(IOException.class, () -> read(old));
+	}
+
+	@Test
+	public void withoutRevalidateAnOutsideChangeIsNotSeen() throws Exception {
+		FileSource dir = backing("local");
+		CachingFileSourceFactory fs = open(dir, LONG, 1024*1024);
+		assertFalse(fs.isRevalidate());
+		FileSource old = fs.createFileSource("/old.txt");
+		assertEquals("old", read(old));
+		write(dir.getChild("old.txt"), "changed outside");
+		Thread.sleep(100);
+		assertEquals("old", read(old));
 	}
 }

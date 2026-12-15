@@ -64,8 +64,10 @@ final class WriteBehind {
 	}
 
 	private final CachingFileSourceFactory owner;
+	private static final long MAX_RETRY_NANOS = TimeUnit.SECONDS.toNanos(60);
 	private final long flushIntervalNanos;
 	private final long maxDirtyBytes;
+	private final int retryLimit;
 
 	/** guards what follows, up to the flush counters */
 	private final ReentrantLock lock = new ReentrantLock();
@@ -87,16 +89,44 @@ final class WriteBehind {
 	private final AtomicLong roundsStarted = new AtomicLong();
 	private final AtomicLong durableRoundsStarted = new AtomicLong();
 	private volatile IOException lastRoundError;
+	/** how many rounds failed in a row; the cache stops for good when it passes retryLimit */
+	private volatile int failures;
+	/** set once, when the cache stops for good; then every write, flush and close throws it */
+	private volatile IOException stoppedBy;
 	/** files sent to the backing file system without being synced, since the last sync */
 	private final Set<String> unsynced = new LinkedHashSet<>();
 
-	WriteBehind(CachingFileSourceFactory owner, long flushIntervalMillis, long maxDirtyBytes) {
+	WriteBehind(CachingFileSourceFactory owner, long flushIntervalMillis, long maxDirtyBytes, int retryLimit) {
 		this.owner = owner;
+		this.retryLimit = retryLimit;
 		this.flushIntervalNanos = TimeUnit.MILLISECONDS.toNanos(flushIntervalMillis);
 		this.maxDirtyBytes = maxDirtyBytes;
 	}
 
 	// ---- what is waiting
+
+	/**
+	 * How long to wait before the next try: the interval; after failed rounds in a row it doubles each time, up to a
+	 * minute (never less than the interval).
+	 */
+	static long retryDelayNanos(long intervalNanos, int failed) {
+		long delay = intervalNanos;
+		for(int idx = 1; idx < failed && delay < MAX_RETRY_NANOS; idx++) {
+			delay *= 2;
+		}
+		return failed == 0 ? intervalNanos : Math.max(intervalNanos, Math.min(delay, MAX_RETRY_NANOS));
+	}
+
+	boolean isStopped() {
+		return stoppedBy != null;
+	}
+
+	private void checkStopped() throws IOException {
+		IOException e = stoppedBy;
+		if( e != null ) {
+			throw new IOException("The caching file system stopped after "+failures+" failed attempts to write to the backing file system: "+e.getMessage(), e);
+		}
+	}
 
 	/** @return what is waiting to be sent for this file, or null if there is nothing */
 	Dirty get(String path) {
@@ -168,6 +198,7 @@ final class WriteBehind {
 				if( closed ) {
 					throw new IOException("The caching file system is closed: "+path);
 				}
+				checkStopped();
 				Dirty old = dirty.get(path);
 				long others = dirtyBytes-(old == null ? 0 : old.data.length);
 				if( others <= 0 || others+data.length <= maxDirtyBytes ) {
@@ -177,6 +208,7 @@ final class WriteBehind {
 				wake.signalAll();
 				try {
 					space.await();
+					checkStopped();
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 					throw new InterruptedIOException("Interrupted while waiting for room to write "+path);
@@ -204,14 +236,16 @@ final class WriteBehind {
 		while( true ) {
 			lock.lock();
 			try {
-				while( queue.isEmpty() && !closed ) {
+				while( queue.isEmpty() && !closed && stoppedBy == null ) {
 					wake.awaitUninterruptibly();
 				}
-				if( closed ) {
+				if( closed || stoppedBy != null ) {
 					return;
 				}
-				long nanos = flushIntervalNanos;
-				while( nanos > 0 && !closed && !pressure ) {
+				int failed = failures;
+				// (after a failure the wait grows: the interval, then twice that, and so on up to a minute; a writer waiting for room does not shorten it)
+				long nanos = retryDelayNanos(flushIntervalNanos, failed);
+				while( nanos > 0 && !closed && (failed > 0 || !pressure) ) {
 					nanos = wake.awaitNanos(nanos);
 				}
 				pressure = false;
@@ -226,7 +260,11 @@ final class WriteBehind {
 			try {
 				flush(false);
 			} catch (IOException | RuntimeException e) {
-				owner.logWarn("Writing queued files to the backing file system failed; it will be tried again", e);
+				if( stoppedBy != null ) {
+					owner.logError("Writing queued files to the backing file system failed "+failures+" times in a row; the caching file system has stopped, and what waits stays in memory", e);
+					return;
+				}
+				owner.logWarn("Writing queued files to the backing file system failed (attempt "+failures+"); it will be tried again", e);
 			}
 		}
 	}
@@ -248,10 +286,12 @@ final class WriteBehind {
 	 * @throws IOException if a file can't be written; what was not sent stays queued
 	 */
 	void flush(boolean durable) throws IOException {
+		checkStopped();
 		AtomicLong counter = durable ? durableRoundsStarted : roundsStarted;
 		long ticket = counter.get();
 		flushLock.lock();
 		try {
+			checkStopped();
 			if( counter.get() > ticket ) {
 				// (a round began after this call, so it covers it)
 				IOException e = lastRoundError;
@@ -287,8 +327,20 @@ final class WriteBehind {
 				syncEarlier();
 			}
 			lastRoundError = null;
+			failures = 0;
 		} catch (IOException | RuntimeException e) {
-			lastRoundError = e instanceof IOException ? (IOException) e : new IOException(e.getMessage(), e);
+			IOException failure = e instanceof IOException ? (IOException) e : new IOException(e.getMessage(), e);
+			lastRoundError = failure;
+			if( ++failures > retryLimit ) {
+				lock.lock();
+				try {
+					stoppedBy = failure;
+					wake.signalAll();
+					space.signalAll();
+				} finally {
+					lock.unlock();
+				}
+			}
 			throw e;
 		}
 	}

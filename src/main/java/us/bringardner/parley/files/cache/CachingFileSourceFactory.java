@@ -108,6 +108,18 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	public static final String PROPERTY_MAX_DIRTY_BYTES = "maxDirtyBytes";
 	public static final long DEFAULT_MAX_DIRTY_BYTES = 64L*1024*1024;
 
+	/** how many sends that fail in a row are tried again before the cache stops for good */
+	public static final String PROPERTY_FLUSH_RETRY_LIMIT = "flushRetryLimit";
+	public static final int DEFAULT_FLUSH_RETRY_LIMIT = 10;
+
+	/** whether a file kept in memory is checked against the backing file system for a change made by someone else */
+	public static final String PROPERTY_REVALIDATE = "revalidate";
+	public static final boolean DEFAULT_REVALIDATE = false;
+
+	/** the longest, in milliseconds, a file kept in memory is trusted without a check, when revalidate is on */
+	public static final String PROPERTY_REVALIDATE_INTERVAL = "revalidateInterval";
+	public static final long DEFAULT_REVALIDATE_INTERVAL_MILLIS = 5000;
+
 	/** the most a single array can hold, with room for the JVM's own header */
 	private static final long LARGEST_FILE_BYTES = Integer.MAX_VALUE-16;
 
@@ -122,13 +134,17 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	private final WriteMode writeMode;
 	private final long flushIntervalMillis;
 	private final long maxDirtyBytes;
+	private final int flushRetryLimit;
+	private final boolean revalidate;
+	private final long revalidateIntervalMillis;
+	private final long revalidateNanos;
 	/** null in write-through mode */
 	private final WriteBehind behind;
 	private final FileSourceTree view = new View();
 	private final FileSource root;
 	private volatile FileSource current;
 
-	private final ExpiringCache<String, byte[]> content;
+	private final ExpiringCache<String, Loaded> content;
 	private final ExpiringCache<String, String[]> listings;
 	/** counts every change made through this file system, so a read that was in flight during a change keeps nothing */
 	private final AtomicLong changes = new AtomicLong();
@@ -141,10 +157,14 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	 * @param writeMode whether a change is sent before the call returns, or later
 	 * @param flushIntervalMillis how often what is waiting is sent, in write-behind mode; 1 or more
 	 * @param maxDirtyBytes how many bytes may wait to be sent, in write-behind mode; 1 or more
+	 * @param flushRetryLimit how many sends that fail in a row are tried again before the cache stops for good; 0 or more
+	 * @param revalidate whether a file kept in memory is checked for a change made by someone else
+	 * @param revalidateIntervalMillis the longest a file is trusted without a check, when revalidate is on; 1 or more
 	 * @throws IOException if backing is not a folder
 	 */
 	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes, String label,
-			WriteMode writeMode, long flushIntervalMillis, long maxDirtyBytes) throws IOException {
+			WriteMode writeMode, long flushIntervalMillis, long maxDirtyBytes,
+			int flushRetryLimit, boolean revalidate, long revalidateIntervalMillis) throws IOException {
 		if( backing == null || !backing.isDirectory() ) {
 			throw new IOException("A caching file system needs a folder to keep: "+backing);
 		}
@@ -163,10 +183,20 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		if( maxDirtyBytes < 1 ) {
 			throw new IllegalArgumentException(PROPERTY_MAX_DIRTY_BYTES+" must be at least 1: "+maxDirtyBytes);
 		}
+		if( flushRetryLimit < 0 ) {
+			throw new IllegalArgumentException(PROPERTY_FLUSH_RETRY_LIMIT+" must be 0 or more: "+flushRetryLimit);
+		}
+		if( revalidateIntervalMillis < 1 ) {
+			throw new IllegalArgumentException(PROPERTY_REVALIDATE_INTERVAL+" must be at least 1: "+revalidateIntervalMillis);
+		}
 		this.writeMode = writeMode;
 		this.flushIntervalMillis = flushIntervalMillis;
 		this.maxDirtyBytes = maxDirtyBytes;
-		this.behind = writeMode == WriteMode.BEHIND ? new WriteBehind(this, flushIntervalMillis, maxDirtyBytes) : null;
+		this.flushRetryLimit = flushRetryLimit;
+		this.revalidate = revalidate;
+		this.revalidateIntervalMillis = revalidateIntervalMillis;
+		this.revalidateNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(revalidateIntervalMillis);
+		this.behind = writeMode == WriteMode.BEHIND ? new WriteBehind(this, flushIntervalMillis, maxDirtyBytes, flushRetryLimit) : null;
 		this.backing = backing;
 		this.backingCanonical = backing.getCanonicalPath();
 		this.maxCachedFiles = maxCachedFiles;
@@ -176,6 +206,12 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		this.listings = new ExpiringCache<>(maxCachedFiles);
 		this.root = new CachingFileSource(this, view, "/", backing);
 		this.current = root;
+	}
+
+	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes, String label,
+			WriteMode writeMode, long flushIntervalMillis, long maxDirtyBytes) throws IOException {
+		this(backing, maxCachedFiles, maxFileBytes, label, writeMode, flushIntervalMillis, maxDirtyBytes,
+				DEFAULT_FLUSH_RETRY_LIMIT, DEFAULT_REVALIDATE, DEFAULT_REVALIDATE_INTERVAL_MILLIS);
 	}
 
 	/** the defaults for how changes are written: {@link #DEFAULT_WRITE_MODE} with {@link #DEFAULT_FLUSH_INTERVAL_MILLIS} and {@link #DEFAULT_MAX_DIRTY_BYTES} */
@@ -193,8 +229,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	 *
 	 * @param backing the folder that is kept
 	 * @param settings {@link #PROPERTY_MAX_CACHED_FILES}, {@link #PROPERTY_MAX_FILE_BYTES}, {@link #PROPERTY_WRITE_MODE}
-	 *        ("through" or "behind"), {@link #PROPERTY_FLUSH_INTERVAL} (milliseconds), {@link #PROPERTY_MAX_DIRTY_BYTES} and
-	 *        {@link #PROPERTY_LABEL}; null for all defaults
+	 *        ("through" or "behind"), {@link #PROPERTY_FLUSH_INTERVAL} (milliseconds), {@link #PROPERTY_MAX_DIRTY_BYTES},
+	 *        {@link #PROPERTY_FLUSH_RETRY_LIMIT}, {@link #PROPERTY_REVALIDATE}, {@link #PROPERTY_REVALIDATE_INTERVAL}
+	 *        (milliseconds) and {@link #PROPERTY_LABEL}; null for all defaults
 	 * @throws IOException if backing is not a folder
 	 */
 	public static CachingFileSourceFactory of(FileSource backing, Properties settings) throws IOException {
@@ -214,7 +251,25 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 				p.getProperty(PROPERTY_LABEL),
 				writeMode,
 				number(p, PROPERTY_FLUSH_INTERVAL, DEFAULT_FLUSH_INTERVAL_MILLIS),
-				number(p, PROPERTY_MAX_DIRTY_BYTES, DEFAULT_MAX_DIRTY_BYTES));
+				number(p, PROPERTY_MAX_DIRTY_BYTES, DEFAULT_MAX_DIRTY_BYTES),
+				(int) number(p, PROPERTY_FLUSH_RETRY_LIMIT, DEFAULT_FLUSH_RETRY_LIMIT),
+				flag(p, PROPERTY_REVALIDATE, DEFAULT_REVALIDATE),
+				number(p, PROPERTY_REVALIDATE_INTERVAL, DEFAULT_REVALIDATE_INTERVAL_MILLIS));
+	}
+
+	private static boolean flag(Properties p, String name, boolean fallback) {
+		String text = p.getProperty(name);
+		if( text == null || text.isBlank() ) {
+			return fallback;
+		}
+		String t = text.trim().toLowerCase(java.util.Locale.ROOT);
+		if( t.equals("true") ) {
+			return true;
+		}
+		if( t.equals("false") ) {
+			return false;
+		}
+		throw new IllegalArgumentException(name+" must be true or false: "+text);
 	}
 
 	private static long number(Properties p, String name, long fallback) {
@@ -269,6 +324,26 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		return maxDirtyBytes;
 	}
 
+	public int getFlushRetryLimit() {
+		return flushRetryLimit;
+	}
+
+	public boolean isRevalidate() {
+		return revalidate;
+	}
+
+	public long getRevalidateIntervalMillis() {
+		return revalidateIntervalMillis;
+	}
+
+	/**
+	 * @return whether sends failed more than {@link #getFlushRetryLimit()} times in a row, so every write, sync and
+	 *         close now throws the last error; what was waiting stays in memory
+	 */
+	public boolean isStopped() {
+		return behind != null && behind.isStopped();
+	}
+
 	/** @return how many files are waiting to be sent to the backing file system (always 0 in write-through mode) */
 	public int getDirtyFileCount() {
 		return behind == null ? 0 : behind.dirtyFiles();
@@ -319,26 +394,70 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 				return waiting.data;
 			}
 		}
-		ExpiringCache.Kept<byte[]> kept = content.get(path);
-		byte [] data;
-		if( kept != null ) {
-			data = kept.value();
+		Loaded loaded;
+		ExpiringCache.Kept<Loaded> kept = content.get(path);
+		if( kept != null && stillCurrent(path, real, kept.value()) ) {
+			loaded = kept.value();
 		} else {
 			long generation = content.generation();
 			long stamp = changes.get();
-			data = load(real);
+			loaded = load(real);
 			if( changes.get() == stamp ) {
-				content.put(path, data, ExpiringCache.FOREVER_NANOS, generation);
+				content.put(path, loaded, ExpiringCache.FOREVER_NANOS, generation);
 			}
 		}
-		return data == TOO_LARGE ? null : data;
+		return loaded.data == TOO_LARGE ? null : loaded.data;
 	}
 
-	private byte [] load(FileSource real) throws IOException {
+	/** what was kept for a file, and what the backing file system said about the file when it was */
+	private static final class Loaded {
+		final byte [] data;
+		final long length;
+		final long modified;
+		/** when the file was last checked against the backing file system (System.nanoTime) */
+		volatile long checked;
+
+		Loaded(byte [] data, long length, long modified) {
+			this.data = data;
+			this.length = length;
+			this.modified = modified;
+			this.checked = System.nanoTime();
+		}
+	}
+
+	/**
+	 * With revalidate on, a file kept for longer than revalidateInterval is checked against the backing file system:
+	 * if its length or last-modified time changed, someone else changed it, so what is kept is dropped and the file is
+	 * read again.
+	 */
+	private boolean stillCurrent(String path, FileSource real, Loaded loaded) {
+		if( !revalidate ) {
+			return true;
+		}
+		long now = System.nanoTime();
+		if( now-loaded.checked < revalidateNanos ) {
+			return true;
+		}
+		try {
+			if( real.length() == loaded.length && real.lastModified() == loaded.modified ) {
+				loaded.checked = now;
+				return true;
+			}
+		} catch (IOException e) {
+			// (it can't be checked, so it is read again)
+		}
+		changed(path);
+		return false;
+	}
+
+	private Loaded load(FileSource real) throws IOException {
+		// (what the backing file system says is taken before the file is read, so a change during the read is found by the next check)
+		long length = revalidate ? real.length() : 0;
+		long modified = revalidate ? real.lastModified() : 0;
 		try (InputStream in = real.getInputStream()) {
 			// (one byte more than is kept tells a file that is too large from one that just fits)
 			byte [] data = in.readNBytes((int) maxFileBytes+1);
-			return data.length > maxFileBytes ? TOO_LARGE : data;
+			return new Loaded(data.length > maxFileBytes ? TOO_LARGE : data, length, modified);
 		}
 	}
 
@@ -409,7 +528,13 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			listings.remove(parent);
 		}
 		if( latest ) {
-			content.put(path, data, ExpiringCache.FOREVER_NANOS, content.generation());
+			try {
+				FileSource real = revalidate ? realFor(path) : null;
+				content.put(path, new Loaded(data, real == null ? 0 : real.length(), real == null ? 0 : real.lastModified()),
+						ExpiringCache.FOREVER_NANOS, content.generation());
+			} catch (IOException e) {
+				// (not kept: the next read loads it)
+			}
 		}
 	}
 
@@ -719,6 +844,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		ret.setProperty(PROPERTY_WRITE_MODE, writeMode.name().toLowerCase());
 		ret.setProperty(PROPERTY_FLUSH_INTERVAL, Long.toString(flushIntervalMillis));
 		ret.setProperty(PROPERTY_MAX_DIRTY_BYTES, Long.toString(maxDirtyBytes));
+		ret.setProperty(PROPERTY_FLUSH_RETRY_LIMIT, Integer.toString(flushRetryLimit));
+		ret.setProperty(PROPERTY_REVALIDATE, Boolean.toString(revalidate));
+		ret.setProperty(PROPERTY_REVALIDATE_INTERVAL, Long.toString(revalidateIntervalMillis));
 		return ret;
 	}
 
