@@ -104,4 +104,29 @@ public class CachingFileSourceReplaceTest {
 			fs.disConnect();
 		}
 	}
+
+	@Test
+	public void newFilesInOneFolderCostOneListingAndOneWriteEach() throws Exception {
+		File dir = Files.createTempDirectory(temp.toPath(), "r").toFile();
+		FileSource raw = FileSource.of(dir);
+		FaultPlan plan = new FaultPlan(1);
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(FaultyFileSource.of(raw, plan), 100, 1024, null,
+				WriteMode.BEHIND, 600_000, 1<<20, 100_000, false, 5000);
+		try {
+			plan.resetCounts();
+			for(int i = 0; i < 50; i++) {
+				write(fs.createFileSource("/n"+i), new byte [] {(byte) i});
+			}
+			assertEquals(0, plan.count("stat"), "no file is asked about alone");
+			assertEquals(1, plan.count("list"), "the folder is listed once");
+			assertEquals(0, plan.count("write"), "nothing is sent yet");
+			fs.sync();
+			assertEquals(50, plan.count("write"), "one write for each file");
+			assertEquals(0, plan.count("stat"), "a file seen not to exist is written in place without asking");
+			assertEquals(50, raw.list().length);
+			assertArrayEquals(new byte [] {7}, read(raw.getChild("n7")));
+		} finally {
+			fs.disConnect();
+		}
+	}
 }

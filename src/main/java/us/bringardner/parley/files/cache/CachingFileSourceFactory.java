@@ -148,6 +148,10 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	private final transient ExpiringCache<String, String[]> listings;
 	/** folders of the backing file system that were seen to be folders (the value is not used); dropped when anything changes there */
 	private final transient ExpiringCache<String, Boolean> folders;
+	/** the largest folder whose names are loaded to find out whether a new file is in it */
+	static final int MAX_NAMES_FOR_NEW_FILES = 5000;
+	/** folders that had more names than that, so they are not listed again for this (the value is not used) */
+	private final transient ExpiringCache<String, Boolean> bigFolders;
 	/** files that were seen not to exist in the backing file system, until something changes them (the value is not used) */
 	private final transient ExpiringCache<String, Boolean> absent;
 	/** what the backing file system said about being able to replace a file in one step */
@@ -212,6 +216,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		this.listings = new ExpiringCache<>(maxCachedFiles);
 		this.folders = new ExpiringCache<>(maxCachedFiles);
 		this.absent = new ExpiringCache<>(maxCachedFiles);
+		this.bigFolders = new ExpiringCache<>(maxCachedFiles);
 		this.atomicReplace = backing.getCapabilities().atomicReplace();
 		this.root = new CachingFileSource(this, view, "/", backing);
 		this.current = root;
@@ -547,6 +552,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		changes.incrementAndGet();
 		// (the file is in the backing file system now)
 		absent.remove(path);
+		bigFolders.remove(path);
 		String parent = VirtualFileSourceFactory.parentPath(path);
 		if( parent != null ) {
 			listings.remove(parent);
@@ -583,19 +589,56 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			return true;
 		}
 		String parent = VirtualFileSourceFactory.parentPath(path);
-		ExpiringCache.Kept<String[]> names = parent == null ? null : listings.get(parent);
-		if( names != null && !java.util.Arrays.asList(names.value()).contains(path.substring(path.lastIndexOf('/')+1)) ) {
+		String [] names = parent == null ? null : listedNames(parent, real.getParentFile());
+		if( names != null && !java.util.Arrays.asList(names).contains(path.substring(path.lastIndexOf('/')+1)) ) {
+			// (the folder's names are known and the file is not one of them)
+			rememberAbsent(path);
 			return false;
 		}
-		long generation = absent.generation();
-		long stamp = changes.get();
 		if( !real.exists() ) {
-			if( changes.get() == stamp ) {
-				absent.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, generation);
-			}
+			rememberAbsent(path);
 			return false;
 		}
 		return isFolderKnown(path, real);
+	}
+
+	private void rememberAbsent(String path) {
+		long generation = absent.generation();
+		long stamp = changes.get();
+		if( changes.get() == stamp ) {
+			absent.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, generation);
+		}
+	}
+
+	/**
+	 * The names in a folder of the backing file system if they are kept, or if the folder is small enough to load and keep
+	 * them (a file that is opened for writing is then found to be new, or not, without asking about it alone).
+	 *
+	 * @return null if they are not known and not loaded
+	 */
+	private String [] listedNames(String path, FileSource real) throws IOException {
+		ExpiringCache.Kept<String[]> kept = listings.get(path);
+		if( kept != null ) {
+			return kept.value();
+		}
+		if( real == null || bigFolders.get(path) != null || !isFolderKnown(path, real) ) {
+			// (a folder that does not exist has no names)
+			return null;
+		}
+		long generation = listings.generation();
+		long stamp = changes.get();
+		String [] names = real.list();
+		if( names == null ) {
+			return null;
+		}
+		if( names.length > MAX_NAMES_FOR_NEW_FILES ) {
+			bigFolders.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, bigFolders.generation());
+			return null;
+		}
+		if( changes.get() == stamp ) {
+			listings.put(path, names, ExpiringCache.FOREVER_NANOS, generation);
+		}
+		return names;
 	}
 
 	/** @return true if the file was seen not to exist in the backing file system and nothing has changed it since */
@@ -608,7 +651,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		if( path == null || path.equals("/") ) {
 			return real != null;
 		}
-		if( folders.get(path) != null ) {
+		if( folders.get(path) != null || listings.get(path) != null ) {
 			return true;
 		}
 		long generation = folders.generation();
@@ -719,7 +762,13 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			behind.put(path, all);
 			// (queuing content does not change what the backing file system holds, so a file seen not to exist still does not)
 			boolean wasAbsent = knownAbsent(path);
+			String parent = VirtualFileSourceFactory.parentPath(path);
+			ExpiringCache.Kept<String[]> names = parent == null ? null : listings.get(parent);
 			changed(path);
+			if( names != null && listings.get(parent) == null ) {
+				// (the names kept for the folder are the backing file system's, and queuing changes none; the file is added when listed)
+				listings.put(parent, names.value(), ExpiringCache.FOREVER_NANOS, listings.generation());
+			}
 			if( wasAbsent ) {
 				absent.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, absent.generation());
 			}
@@ -792,6 +841,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		listings.clear();
 		folders.clear();
 		absent.clear();
+		bigFolders.clear();
 	}
 
 	// ---- paths
