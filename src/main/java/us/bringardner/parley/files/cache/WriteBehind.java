@@ -385,11 +385,6 @@ final class WriteBehind {
 		lock.lock();
 		try {
 			sentLatest = dirty.get(path) == sending;
-			if( sentLatest ) {
-				dirty.remove(path);
-				dirtyBytes -= sending.data.length;
-				space.signalAll();
-			}
 		} finally {
 			lock.unlock();
 		}
@@ -398,7 +393,19 @@ final class WriteBehind {
 		} else {
 			unsynced.add(path);
 		}
+		// (what is kept for the folder is dropped before the file stops waiting, so a reader that no longer finds it
+		// waiting finds it in the backing file system's listing)
 		owner.sent(path, sending.data, sentLatest);
+		lock.lock();
+		try {
+			if( dirty.get(path) == sending ) {
+				dirty.remove(path);
+				dirtyBytes -= sending.data.length;
+				space.signalAll();
+			}
+		} finally {
+			lock.unlock();
+		}
 	}
 
 	/** (flushLock is held) makes durable what earlier rounds sent without */

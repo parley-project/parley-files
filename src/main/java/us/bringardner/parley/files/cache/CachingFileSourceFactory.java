@@ -474,6 +474,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	 * @return the names (the caller must not change them); null if real is not a folder or can't be listed
 	 */
 	String [] namesIn(String path, FileSource real) throws IOException {
+		// (the files that wait are looked at before the backing file system's names: a file that is sent in between is
+		// in the names, because what is kept for the folder is dropped before the file stops waiting)
+		java.util.List<String> waiting = behind == null ? java.util.Collections.emptyList() : behind.dirtyNamesIn(path);
 		String [] names;
 		ExpiringCache.Kept<String[]> kept = listings.get(path);
 		if( kept != null ) {
@@ -490,7 +493,6 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			return names;
 		}
 		// (the kept names are the backing file system's: files that are waiting are added when they are asked for)
-		java.util.List<String> waiting = behind.dirtyNamesIn(path);
 		if( waiting.isEmpty() ) {
 			return names;
 		}
