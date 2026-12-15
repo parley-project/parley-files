@@ -508,4 +508,49 @@ public class CachingFileSourceBehindTest {
 		// nothing was written, so no thread was started (tearDown checks that none is left)
 		fs.sync();
 	}
+
+	@Test
+	public void settingsAreReadFromProperties() throws IOException {
+		File f = new File(temp, "props");
+		assertTrue(f.mkdirs());
+		FileSource dir = FileSource.of(f);
+
+		CachingFileSourceFactory fs = CachingFileSourceFactory.of(dir, null);
+		opened.add(fs);
+		assertEquals(WriteMode.BEHIND, fs.getWriteMode());
+		assertEquals(CachingFileSourceFactory.DEFAULT_MAX_CACHED_FILES, fs.getMaxCachedFiles());
+
+		Properties p = new Properties();
+		p.setProperty("writeMode", " Through ");
+		p.setProperty("flushInterval", "250");
+		p.setProperty("maxDirtyBytes", "2048");
+		p.setProperty("maxCachedFiles", "7");
+		p.setProperty("maxFileBytes", "99");
+		p.setProperty("label", "mine");
+		CachingFileSourceFactory set = CachingFileSourceFactory.of(dir, p);
+		opened.add(set);
+		assertEquals(WriteMode.THROUGH, set.getWriteMode());
+		assertEquals(250, set.getFlushIntervalMillis());
+		assertEquals(2048, set.getMaxDirtyBytes());
+		assertEquals(7, set.getMaxCachedFiles());
+		assertEquals(99, set.getMaxFileBytes());
+		assertEquals("cache:mine", set.getTitle());
+		assertEquals("mine", set.getConnectProperties().getProperty("label"));
+
+		// (the properties it reports make the same file system)
+		Properties again = set.getConnectProperties();
+		again.remove("backing");
+		CachingFileSourceFactory copy = CachingFileSourceFactory.of(dir, again);
+		opened.add(copy);
+		assertEquals(set.getConnectProperties(), copy.getConnectProperties());
+
+		Properties bad = new Properties();
+		bad.setProperty("writeMode", "later");
+		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "writeMode");
+		bad.setProperty("writeMode", "behind");
+		bad.setProperty("flushInterval", "soon");
+		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "flushInterval");
+		bad.setProperty("flushInterval", "0");
+		assertThrows(IllegalArgumentException.class, () -> CachingFileSourceFactory.of(dir, bad), "flushInterval 0");
+	}
 }

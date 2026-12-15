@@ -66,6 +66,7 @@ Built in:
 |---|---|---|
 | `fileproxy` | `FileProxyFactory` / `FileProxy` | Local files, backed by `java.io.File` and `java.nio.file`. The default. |
 | `memory` | `MemoryFileSourceFactory` / `MemoryFileSource` | A virtual file system held in memory. Handy for tests. Thread-safe. |
+| `cache` | `CachingFileSourceFactory` / `CachingFileSource` | A memory head in front of a folder of any other file system: file content and folder listings are kept in memory, and writes go through or are sent later. Made in code with a backing folder (`CachingFileSourceFactory.of(folder, settings)`), not by type id. See the `cache` package documentation. |
 
 Separate projects, which plug in the same way once they're on the classpath:
 

@@ -88,6 +88,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	public static final String PROPERTY_MAX_FILE_BYTES = "maxFileBytes";
 	public static final long DEFAULT_MAX_FILE_BYTES = 4L*1024*1024;
 
+	/** what the file system is called in a title */
+	public static final String PROPERTY_LABEL = "label";
+
 	/** whether a change is sent to the backing file system before the call returns, or later */
 	public enum WriteMode {
 		THROUGH, BEHIND
@@ -182,6 +185,48 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 
 	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes) throws IOException {
 		this(backing, maxCachedFiles, maxFileBytes, null);
+	}
+
+	/**
+	 * A caching file system with its settings read from properties. A setting that is missing has its default; one that
+	 * is not valid throws {@link IllegalArgumentException} saying which.
+	 *
+	 * @param backing the folder that is kept
+	 * @param settings {@link #PROPERTY_MAX_CACHED_FILES}, {@link #PROPERTY_MAX_FILE_BYTES}, {@link #PROPERTY_WRITE_MODE}
+	 *        ("through" or "behind"), {@link #PROPERTY_FLUSH_INTERVAL} (milliseconds), {@link #PROPERTY_MAX_DIRTY_BYTES} and
+	 *        {@link #PROPERTY_LABEL}; null for all defaults
+	 * @throws IOException if backing is not a folder
+	 */
+	public static CachingFileSourceFactory of(FileSource backing, Properties settings) throws IOException {
+		Properties p = settings == null ? new Properties() : settings;
+		String mode = p.getProperty(PROPERTY_WRITE_MODE);
+		WriteMode writeMode = DEFAULT_WRITE_MODE;
+		if( mode != null && !mode.isBlank() ) {
+			try {
+				writeMode = WriteMode.valueOf(mode.trim().toUpperCase(java.util.Locale.ROOT));
+			} catch (IllegalArgumentException e) {
+				throw new IllegalArgumentException(PROPERTY_WRITE_MODE+" must be through or behind: "+mode);
+			}
+		}
+		return new CachingFileSourceFactory(backing,
+				(int) number(p, PROPERTY_MAX_CACHED_FILES, DEFAULT_MAX_CACHED_FILES),
+				number(p, PROPERTY_MAX_FILE_BYTES, DEFAULT_MAX_FILE_BYTES),
+				p.getProperty(PROPERTY_LABEL),
+				writeMode,
+				number(p, PROPERTY_FLUSH_INTERVAL, DEFAULT_FLUSH_INTERVAL_MILLIS),
+				number(p, PROPERTY_MAX_DIRTY_BYTES, DEFAULT_MAX_DIRTY_BYTES));
+	}
+
+	private static long number(Properties p, String name, long fallback) {
+		String text = p.getProperty(name);
+		if( text == null || text.isBlank() ) {
+			return fallback;
+		}
+		try {
+			return Long.parseLong(text.trim());
+		} catch (NumberFormatException e) {
+			throw new IllegalArgumentException(name+" must be a whole number: "+text);
+		}
 	}
 
 	/** the default sizes, and how changes are written as given */
@@ -666,6 +711,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	public Properties getConnectProperties() {
 		Properties ret = new Properties();
 		ret.setProperty("backing", backing.getAbsolutePath());
+		if( label != null ) {
+			ret.setProperty(PROPERTY_LABEL, label);
+		}
 		ret.setProperty(PROPERTY_MAX_CACHED_FILES, Integer.toString(maxCachedFiles));
 		ret.setProperty(PROPERTY_MAX_FILE_BYTES, Long.toString(maxFileBytes));
 		ret.setProperty(PROPERTY_WRITE_MODE, writeMode.name().toLowerCase());

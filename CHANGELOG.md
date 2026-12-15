@@ -2,6 +2,10 @@
 
 ## parley-files 2.0.0 (unreleased)
 
+### Added (2026-12-14: caching file system)
+
+- **`CachingFileSourceFactory`** and **`CachingFileSource`** (package `cache`): a memory head in front of a folder of any file system, which becomes its top (`/`). It keeps the content of files (up to `maxFileBytes`, 4 MiB, and `maxCachedFiles`, 1,000, in parley-core's `ExpiringCache`, least recently used first) and the names in folders listed. In `writeMode` `through` a change reaches the backing folder before the call returns; in `behind` (the default) a written file waits in memory and is sent every `flushInterval` (1 s) by a daemon thread, once per file with its latest content, in the order the changes were made. A writer waits when more than `maxDirtyBytes` (64 MiB) wait. `sync()` on an output stream or on the factory sends everything and syncs it; `disConnect()` sends everything and ends the thread. A create, delete, rename, mkdir, random-access write stream or link first sends everything that waits. It assumes it is the only writer of the folder. Settings come from `CachingFileSourceFactory.of(folder, properties)`. Failed sends are kept and retried each interval; a retry limit and `revalidate` are not in yet.
+
 ### Changed (2026-12-12: PrincipalCache uses the shared ExpiringCache)
 
 - The cache of owner and group names by numeric id (FTP LIST, MLSD) now uses `us.bringardner.parley.core.cache.ExpiringCache`. A name is still reused for 60 seconds and at most 4,096 ids are kept for each kind, but when the limit is reached the id used least recently is dropped, where before every name was dropped at once and the next listing looked them all up again. The lifetime now uses the monotonic clock, so a change to the system time no longer shifts it. A name that is not found is still not kept.
