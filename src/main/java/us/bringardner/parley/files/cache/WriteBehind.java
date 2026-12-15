@@ -37,6 +37,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
 import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.files.FileSourceReplace;
 import us.bringardner.parley.files.Syncable;
 import us.bringardner.parley.files.tree.VirtualFileSourceFactory;
 
@@ -95,6 +96,9 @@ final class WriteBehind {
 	private volatile IOException stoppedBy;
 	/** files sent to the backing file system without being synced, since the last sync */
 	private final Set<String> unsynced = new LinkedHashSet<>();
+	/** hidden files that a send started and did not finish; guarded by flushLock */
+	private final Set<FileSource> strays = new LinkedHashSet<>();
+	private static final String TEMP_SUFFIX = ".cache-new";
 
 	WriteBehind(CachingFileSourceFactory owner, long flushIntervalMillis, long maxDirtyBytes, int retryLimit) {
 		this.owner = owner;
@@ -326,6 +330,7 @@ final class WriteBehind {
 			if( durable ) {
 				syncEarlier();
 			}
+			deleteStrays();
 			lastRoundError = null;
 			failures = 0;
 		} catch (IOException | RuntimeException e) {
@@ -364,12 +369,7 @@ final class WriteBehind {
 		}
 		try {
 			FileSource real = owner.realFor(path);
-			try (OutputStream out = real.getOutputStream(false)) {
-				out.write(sending.data);
-				if( durable && out instanceof Syncable ) {
-					((Syncable) out).sync();
-				}
-			}
+			write(real, sending.data, durable);
 		} catch (IOException | RuntimeException e) {
 			lock.lock();
 			try {
@@ -405,6 +405,60 @@ final class WriteBehind {
 			}
 		} finally {
 			lock.unlock();
+		}
+	}
+
+	/** the name of the hidden file a replace is written to before it is renamed over the file (see {@link #hidden}) */
+	static String tempNameOf(String name) {
+		return "."+name+TEMP_SUFFIX;
+	}
+
+	/** true for a name the cache uses for a hidden file; such names are left out of listings */
+	static boolean hidden(String name) {
+		return name.length() > TEMP_SUFFIX.length()+1 && name.charAt(0) == '.' && name.endsWith(TEMP_SUFFIX);
+	}
+
+	/**
+	 * (flushLock is held) Writes the content of a file. Where the backing file system replaces a file in one step, it is
+	 * written to a hidden file next to it and renamed over it, so a failure or a crash in the middle leaves the old
+	 * content and not half of the new. The hidden file has a fixed name, so one left behind by a failure is written
+	 * again by the next send, and is deleted when everything has been sent.
+	 */
+	private void write(FileSource real, byte [] data, boolean durable) throws IOException {
+		if( !FileSourceReplace.isOneStep(real) ) {
+			try (OutputStream out = real.getOutputStream(false)) {
+				out.write(data);
+				if( durable && out instanceof Syncable ) {
+					((Syncable) out).sync();
+				}
+			}
+			return;
+		}
+		FileSource temp = real.getParentFile().getChild(tempNameOf(real.getName()));
+		strays.add(temp);
+		try (OutputStream out = temp.getOutputStream(false)) {
+			out.write(data);
+			if( durable && out instanceof Syncable ) {
+				((Syncable) out).sync();
+			}
+		}
+		FileSourceReplace.copyAccess(real, temp);
+		if( !temp.renameTo(real, true) ) {
+			throw new IOException("could not replace "+real.getName());
+		}
+		strays.remove(temp);
+	}
+
+	/** (flushLock is held) deletes hidden files that failed sends left; one that can't be deleted now is tried again later */
+	private void deleteStrays() {
+		for(FileSource temp : new ArrayList<>(strays)) {
+			try {
+				if( !temp.exists() || temp.delete() ) {
+					strays.remove(temp);
+				}
+			} catch (IOException | RuntimeException e) {
+				// (tried again after the next send)
+			}
 		}
 	}
 

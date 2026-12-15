@@ -1,0 +1,107 @@
+/**
+ * <PRE>
+ *
+ * Copyright Tony Bringardner 2026 <A href="http://bringardner.com/tony">Tony Bringardner</A>
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       <A href="http://www.apache.org/licenses/LICENSE-2.0">http://www.apache.org/licenses/LICENSE-2.0</A>
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ *  </PRE>
+ *
+ */
+package us.bringardner.parley.files.cache;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.Arrays;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.files.cache.CachingFileSourceFactory.WriteMode;
+
+/** A send that fails or stops in the middle leaves the old content of the file, never half of the new. */
+public class CachingFileSourceReplaceTest {
+
+	@TempDir
+	File temp;
+
+	private static byte [] read(FileSource f) throws IOException {
+		try (InputStream in = f.getInputStream()) {
+			return in.readAllBytes();
+		}
+	}
+
+	private static void write(FileSource f, byte [] data) throws IOException {
+		try (OutputStream out = f.getOutputStream(false)) {
+			out.write(data);
+		}
+	}
+
+	@Test
+	public void aSendThatFailsHalfWayLeavesTheOldContent() throws Exception {
+		File dir = Files.createTempDirectory(temp.toPath(), "r").toFile();
+		FileSource raw = FileSource.of(dir);
+		assertTrue(raw.getCapabilities().atomicReplace(), "the local file system replaces in one step");
+		byte [] old = "old content".getBytes();
+		write(raw.getChild("f"), old);
+		FaultPlan plan = new FaultPlan(1);
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(FaultyFileSource.of(raw, plan), 10, 1024, null,
+				WriteMode.BEHIND, 600_000, 1024, 100_000, false, 5000);
+		try {
+			byte [] data = new byte[200];
+			Arrays.fill(data, (byte) 'n');
+			write(fs.createFileSource("/f"), data);
+			plan.setFailWritesAfterBytes(50);
+			assertThrows(IOException.class, fs::sync);
+			assertArrayEquals(old, read(raw.getChild("f")), "the old content is still there");
+			assertArrayEquals(data, read(fs.createFileSource("/f")), "the cache still has the new content");
+			assertArrayEquals(new String [] {"f"}, fs.root().list(), "no hidden file is listed");
+			plan.setFailWritesAfterBytes(-1);
+			fs.sync();
+			assertArrayEquals(data, read(raw.getChild("f")));
+			assertArrayEquals(new String [] {"f"}, raw.list(), "the hidden file is gone");
+		} finally {
+			plan.setFailWritesAfterBytes(-1);
+			fs.disConnect();
+		}
+	}
+
+	@Test
+	public void aHiddenFileLeftByAFailureIsDeletedWhenTheFolderWorksAgain() throws Exception {
+		File dir = Files.createTempDirectory(temp.toPath(), "r").toFile();
+		FileSource raw = FileSource.of(dir);
+		write(raw.getChild("f"), "old".getBytes());
+		FaultPlan plan = new FaultPlan(1);
+		CachingFileSourceFactory fs = new CachingFileSourceFactory(FaultyFileSource.of(raw, plan), 10, 1024, null,
+				WriteMode.BEHIND, 600_000, 1024, 100_000, false, 5000);
+		try {
+			write(fs.createFileSource("/f"), "new".getBytes());
+			// (the rename fails and so does the delete of the hidden file that follows it)
+			plan.failNext("rename", 1);
+			plan.failNext("delete", 1);
+			assertThrows(IOException.class, fs::sync);
+			assertTrue(raw.list().length > 1, "the failure left a hidden file");
+			assertArrayEquals(new String [] {"f"}, fs.root().list());
+			fs.sync();
+			assertArrayEquals(new String [] {"f"}, raw.list());
+			assertArrayEquals("new".getBytes(), read(raw.getChild("f")));
+		} finally {
+			fs.disConnect();
+		}
+	}
+}

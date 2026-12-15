@@ -492,6 +492,12 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		if( names == null || behind == null ) {
 			return names;
 		}
+		for(String name : names) {
+			if( WriteBehind.hidden(name) ) {
+				names = java.util.Arrays.stream(names).filter(n -> !WriteBehind.hidden(n)).toArray(String[]::new);
+				break;
+			}
+		}
 		// (the kept names are the backing file system's: files that are waiting are added when they are asked for)
 		if( waiting.isEmpty() ) {
 			return names;
