@@ -52,12 +52,24 @@ public class CachingFileSourceTest {
 	File temp;
 
 	private MemoryFileSourceFactory mem;
+	private final List<CachingFileSourceFactory> opened = new ArrayList<>();
 
 	@AfterEach
 	public void tearDown() throws IOException {
+		for(CachingFileSourceFactory f : opened) {
+			f.disConnect();
+		}
 		if( mem != null ) {
 			mem.disConnect();
 		}
+	}
+
+	/** these tests are about what is read, and look at the backing folder at once, so they write through */
+	private CachingFileSourceFactory open(FileSource dir, int files, long bytes, String label) throws IOException {
+		CachingFileSourceFactory ret = new CachingFileSourceFactory(dir, files, bytes, label,
+				CachingFileSourceFactory.WriteMode.THROUGH, 1000, 1024*1024);
+		opened.add(ret);
+		return ret;
 	}
 
 	/** a backing folder holding a.txt ("aaa"), b.txt ("bb") and sub/c.txt ("c") */
@@ -102,7 +114,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void readsComeFromMemoryTheSecondTime(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 
 		assertEquals("aaa", read(a));
@@ -119,7 +131,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void aWriteGoesThroughAndIsSeenAtOnce(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		assertEquals("aaa", read(a));
 
@@ -138,7 +150,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void aStreamOpenDuringAChangeKeepsWhatItWasOpenedWith(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		try (InputStream in = a.getInputStream()) {
 			write(a, "zzzz");
@@ -151,7 +163,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void readingFromAPosition(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		assertEquals("aaa", read(a));
 		try (InputStream in = a.getInputStream(1)) {
@@ -167,7 +179,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void listingsAreKeptAndChangesAreSeen(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource top = fs.createFileSource("/");
 
 		assertEquals(Arrays.asList("a.txt", "b.txt", "sub"), names(top));
@@ -205,7 +217,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void mkdirsSeesEveryFolderItMade(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource top = fs.createFileSource("/");
 		FileSource sub = fs.createFileSource("/sub");
 		assertEquals(Arrays.asList("c.txt"), names(sub));
@@ -220,7 +232,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void renamingAFileAndAFolder(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource top = fs.createFileSource("/");
 		FileSource a = fs.createFileSource("/a.txt");
 		assertEquals("aaa", read(a));
@@ -243,7 +255,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void aRenameMayNotLeaveTheFileSystem(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		assertThrows(IOException.class, () -> a.renameTo(dir.getChild("elsewhere.txt")));
 		assertEquals("aaa", read(dir.getChild("a.txt")));
@@ -253,7 +265,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void aFileThatIsGoneCanNotBeReadAndNothingIsKept(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		assertEquals("aaa", read(a));
 		assertTrue(a.delete());
@@ -266,7 +278,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void aFileThatIsTooLargeIsReadFromTheBackingFolderEachTime(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir, 10, 4);
+		CachingFileSourceFactory fs = open(dir, 10, 4, null);
 		FileSource big = fs.createFileSource("/big.txt");
 		write(big, "12345");
 		assertEquals("12345", read(big));
@@ -288,7 +300,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void theLeastRecentlyUsedFileIsUnloadedWhenFull(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir, 2, 1024);
+		CachingFileSourceFactory fs = open(dir, 2, 1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		FileSource b = fs.createFileSource("/b.txt");
 		FileSource c = fs.createFileSource("/sub/c.txt");
@@ -310,7 +322,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void writingThroughARandomAccessStreamForgetsTheFile(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource a = fs.createFileSource("/a.txt");
 		assertEquals("aaa", read(a));
 
@@ -334,7 +346,7 @@ public class CachingFileSourceTest {
 	@ValueSource(strings = {"memory", "local"})
 	public void theFileSystemKeepsToItsFolder(String kind) throws IOException {
 		FileSource dir = backing(kind);
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir, 5, 1024, "test");
+		CachingFileSourceFactory fs = open(dir, 5, 1024, "test");
 		assertEquals("cache:test", fs.getTitle());
 		assertEquals("cache", fs.getTypeId());
 		assertSame(fs, fs.createFileSource("/a.txt").getFileSourceFactory());
@@ -359,15 +371,22 @@ public class CachingFileSourceTest {
 		FileSource dir = FileSource.of(temp);
 		assertThrows(IllegalArgumentException.class, () -> new CachingFileSourceFactory(dir, 0, 10));
 		assertThrows(IllegalArgumentException.class, () -> new CachingFileSourceFactory(dir, 10, 0));
+		assertThrows(IllegalArgumentException.class, () -> new CachingFileSourceFactory(dir, 10, 10, null, null, 1, 1));
+		assertThrows(IllegalArgumentException.class, () -> new CachingFileSourceFactory(dir, 10, 10, null, CachingFileSourceFactory.WriteMode.BEHIND, 0, 1));
+		assertThrows(IllegalArgumentException.class, () -> new CachingFileSourceFactory(dir, 10, 10, null, CachingFileSourceFactory.WriteMode.BEHIND, 1, 0));
 		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
 		assertEquals(CachingFileSourceFactory.DEFAULT_MAX_CACHED_FILES, fs.getMaxCachedFiles());
 		assertEquals(CachingFileSourceFactory.DEFAULT_MAX_FILE_BYTES, fs.getMaxFileBytes());
+		assertEquals(CachingFileSourceFactory.WriteMode.BEHIND, fs.getWriteMode());
+		assertEquals(1000, fs.getFlushIntervalMillis());
+		assertEquals(64L*1024*1024, fs.getMaxDirtyBytes());
+		fs.disConnect();
 	}
 
 	@Test
 	public void symbolicLinksAreMadeAtFilesOfTheFileSystem() throws IOException {
 		FileSource dir = backing("local");
-		CachingFileSourceFactory fs = new CachingFileSourceFactory(dir);
+		CachingFileSourceFactory fs = open(dir, 1000, 4L*1024*1024, null);
 		FileSource top = fs.createFileSource("/");
 		assertEquals(3, names(top).size());
 		FileSource link = fs.createFileSource("/link.txt");

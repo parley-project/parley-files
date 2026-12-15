@@ -30,6 +30,7 @@ import java.lang.reflect.Proxy;
 
 import us.bringardner.parley.files.DelegatingFileSource;
 import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.files.FileSourceCapabilities;
 import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.files.FileSourceTree;
 import us.bringardner.parley.files.IRandomAccessStream;
@@ -121,6 +122,397 @@ public class CachingFileSource extends DelegatingFileSource {
 		return inside == null ? to : factory.createFileSource(inside);
 	}
 
+	// ---- a file that has been written and is waiting to be sent to the backing file system is answered from memory
+
+	@Override
+	public boolean exists() throws IOException {
+		return factory.waiting(path) != null || super.exists();
+	}
+
+	@Override
+	public boolean isFile() throws IOException {
+		return factory.waiting(path) != null || super.isFile();
+	}
+
+	@Override
+	public boolean isDirectory() throws IOException {
+		return factory.waiting(path) == null && super.isDirectory();
+	}
+
+	@Override
+	public long length() throws IOException {
+		WriteBehind.Dirty waiting = factory.waiting(path);
+		return waiting != null ? waiting.data.length : super.length();
+	}
+
+	@Override
+	public long lastModified() throws IOException {
+		WriteBehind.Dirty waiting = factory.waiting(path);
+		return waiting != null ? waiting.modified : super.lastModified();
+	}
+
+	/** an ordered file system: what is done through it reaches the backing file system in the order it was done */
+	@Override
+	public FileSourceCapabilities getCapabilities() {
+		return super.getCapabilities().withOrderedOperations(true);
+	}
+
+	// ---- what the backing file system answers about a file that may still be waiting there: it is sent first
+
+	@Override
+	public long getCreateDate() throws java.io.IOException {
+		factory.settle(path);
+		return super.getCreateDate();
+	}
+
+	@Override
+	public boolean canRead() throws java.io.IOException {
+		factory.settle(path);
+		return super.canRead();
+	}
+
+	@Override
+	public boolean canWrite() throws java.io.IOException {
+		factory.settle(path);
+		return super.canWrite();
+	}
+
+	@Override
+	public boolean canExecute() throws java.io.IOException {
+		factory.settle(path);
+		return super.canExecute();
+	}
+
+	@Override
+	public boolean canOwnerRead() throws java.io.IOException {
+		factory.settle(path);
+		return super.canOwnerRead();
+	}
+
+	@Override
+	public boolean canOwnerWrite() throws java.io.IOException {
+		factory.settle(path);
+		return super.canOwnerWrite();
+	}
+
+	@Override
+	public boolean canOwnerExecute() throws java.io.IOException {
+		factory.settle(path);
+		return super.canOwnerExecute();
+	}
+
+	@Override
+	public boolean canGroupRead() throws java.io.IOException {
+		factory.settle(path);
+		return super.canGroupRead();
+	}
+
+	@Override
+	public boolean canGroupWrite() throws java.io.IOException {
+		factory.settle(path);
+		return super.canGroupWrite();
+	}
+
+	@Override
+	public boolean canGroupExecute() throws java.io.IOException {
+		factory.settle(path);
+		return super.canGroupExecute();
+	}
+
+	@Override
+	public boolean canOtherRead() throws java.io.IOException {
+		factory.settle(path);
+		return super.canOtherRead();
+	}
+
+	@Override
+	public boolean canOtherWrite() throws java.io.IOException {
+		factory.settle(path);
+		return super.canOtherWrite();
+	}
+
+	@Override
+	public boolean canOtherExecute() throws java.io.IOException {
+		factory.settle(path);
+		return super.canOtherExecute();
+	}
+
+	@Override
+	public byte[] head(int a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.head(a0);
+	}
+
+	@Override
+	public byte[] tail(int a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.tail(a0);
+	}
+
+	@Override
+	public boolean isHidden() throws java.io.IOException {
+		factory.settle(path);
+		return super.isHidden();
+	}
+
+	@Override
+	public long contentLength() throws java.io.IOException {
+		factory.settle(path);
+		return super.contentLength();
+	}
+
+	@Override
+	public long contentLastModified() throws java.io.IOException {
+		factory.settle(path);
+		return super.contentLastModified();
+	}
+
+	@Override
+	public long lastAccessTime() throws java.io.IOException {
+		factory.settle(path);
+		return super.lastAccessTime();
+	}
+
+	@Override
+	public long creationTime() throws java.io.IOException {
+		factory.settle(path);
+		return super.creationTime();
+	}
+
+	@Override
+	public boolean setLastModifiedTime(long a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setLastModifiedTime(a0);
+	}
+
+	@Override
+	public boolean setLastAccessTime(long a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setLastAccessTime(a0);
+	}
+
+	@Override
+	public boolean setCreateTime(long a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setCreateTime(a0);
+	}
+
+	@Override
+	public boolean setExecutable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setExecutable(a0);
+	}
+
+	@Override
+	public boolean setReadable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setReadable(a0);
+	}
+
+	@Override
+	public boolean setWritable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setWritable(a0);
+	}
+
+	@Override
+	public boolean setExecutable(boolean a0, boolean a1) throws java.io.IOException {
+		factory.settle(path);
+		return super.setExecutable(a0, a1);
+	}
+
+	@Override
+	public boolean setReadable(boolean a0, boolean a1) throws java.io.IOException {
+		factory.settle(path);
+		return super.setReadable(a0, a1);
+	}
+
+	@Override
+	public boolean setWritable(boolean a0, boolean a1) throws java.io.IOException {
+		factory.settle(path);
+		return super.setWritable(a0, a1);
+	}
+
+	@Override
+	public boolean setOwnerExecutable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOwnerExecutable(a0);
+	}
+
+	@Override
+	public boolean setOwnerReadable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOwnerReadable(a0);
+	}
+
+	@Override
+	public boolean setOwnerWritable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOwnerWritable(a0);
+	}
+
+	@Override
+	public boolean setGroupExecutable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setGroupExecutable(a0);
+	}
+
+	@Override
+	public boolean setGroupReadable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setGroupReadable(a0);
+	}
+
+	@Override
+	public boolean setGroupWritable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setGroupWritable(a0);
+	}
+
+	@Override
+	public boolean setOtherExecutable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOtherExecutable(a0);
+	}
+
+	@Override
+	public boolean setOtherReadable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOtherReadable(a0);
+	}
+
+	@Override
+	public boolean setOtherWritable(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOtherWritable(a0);
+	}
+
+	@Override
+	public boolean setReadOnly() throws java.io.IOException {
+		factory.settle(path);
+		return super.setReadOnly();
+	}
+
+	@Override
+	public us.bringardner.parley.files.ISeekableInputStream getSeekableInputStream(us.bringardner.parley.files.StreamOptions a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.getSeekableInputStream(a0);
+	}
+
+	@Override
+	public long getVersion() throws java.io.IOException {
+		factory.settle(path);
+		return super.getVersion();
+	}
+
+	@Override
+	public long getVersionDate() throws java.io.IOException {
+		factory.settle(path);
+		return super.getVersionDate();
+	}
+
+	@Override
+	public boolean setVersionDate(long a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setVersionDate(a0);
+	}
+
+	@Override
+	public boolean setVersion(long a0, boolean a1) throws java.io.IOException {
+		factory.settle(path);
+		return super.setVersion(a0, a1);
+	}
+
+	@Override
+	public long getMaxVersion() throws java.io.IOException {
+		factory.settle(path);
+		return super.getMaxVersion();
+	}
+
+	@Override
+	public String getLinkText() throws java.io.IOException {
+		factory.settle(path);
+		return super.getLinkText();
+	}
+
+	@Override
+	public java.nio.file.attribute.UserDefinedFileAttributeView getUserDefinedFileAttributeView() throws java.io.IOException {
+		factory.settle(path);
+		return super.getUserDefinedFileAttributeView();
+	}
+
+	@Override
+	public us.bringardner.parley.files.ISeekableInputStream getSeekableInputStream() throws java.io.IOException {
+		factory.settle(path);
+		return super.getSeekableInputStream();
+	}
+
+	@Override
+	public java.nio.file.attribute.GroupPrincipal getGroup() throws java.io.IOException {
+		factory.settle(path);
+		return super.getGroup();
+	}
+
+	@Override
+	public boolean setGroup(java.nio.file.attribute.GroupPrincipal a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setGroup(a0);
+	}
+
+	@Override
+	public java.nio.file.attribute.UserPrincipal getOwner() throws java.io.IOException {
+		factory.settle(path);
+		return super.getOwner();
+	}
+
+	@Override
+	public boolean setOwner(java.nio.file.attribute.UserPrincipal a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setOwner(a0);
+	}
+
+	@Override
+	public boolean setLastModified(long a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.setLastModified(a0);
+	}
+
+	@Override
+	public us.bringardner.parley.files.lock.FileSourceLock tryLock() throws java.io.IOException {
+		factory.settle(path);
+		return super.tryLock();
+	}
+
+	@Override
+	public us.bringardner.parley.files.lock.FileSourceLock tryLock(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.tryLock(a0);
+	}
+
+	@Override
+	public us.bringardner.parley.files.lock.FileSourceLock tryLock(long a0, long a1, boolean a2) throws java.io.IOException {
+		factory.settle(path);
+		return super.tryLock(a0, a1, a2);
+	}
+
+	@Override
+	public us.bringardner.parley.files.lock.FileSourceLock lock() throws java.io.IOException {
+		factory.settle(path);
+		return super.lock();
+	}
+
+	@Override
+	public us.bringardner.parley.files.lock.FileSourceLock lock(boolean a0) throws java.io.IOException {
+		factory.settle(path);
+		return super.lock(a0);
+	}
+
+	@Override
+	public us.bringardner.parley.files.lock.FileSourceLock lock(long a0, long a1, boolean a2) throws java.io.IOException {
+		factory.settle(path);
+		return super.lock(a0, a1, a2);
+	}
+
 	// ---- reading
 
 	@Override
@@ -170,6 +562,7 @@ public class CachingFileSource extends DelegatingFileSource {
 
 	@Override
 	public boolean createNewFile() throws IOException {
+		factory.settle();
 		try {
 			return super.createNewFile();
 		} finally {
@@ -179,6 +572,7 @@ public class CachingFileSource extends DelegatingFileSource {
 
 	@Override
 	public boolean delete() throws IOException {
+		factory.settle();
 		try {
 			return super.delete();
 		} finally {
@@ -188,6 +582,7 @@ public class CachingFileSource extends DelegatingFileSource {
 
 	@Override
 	public boolean mkdir() throws IOException {
+		factory.settle();
 		try {
 			return super.mkdir();
 		} finally {
@@ -197,6 +592,7 @@ public class CachingFileSource extends DelegatingFileSource {
 
 	@Override
 	public boolean mkdirs() throws IOException {
+		factory.settle();
 		try {
 			return super.mkdirs();
 		} finally {
@@ -224,6 +620,7 @@ public class CachingFileSource extends DelegatingFileSource {
 	@Override
 	public boolean renameTo(FileSource dest) throws IOException {
 		CachingFileSource to = sameFileSystem(dest);
+		factory.settle();
 		boolean wasFolder = real().isDirectory();
 		try {
 			return super.renameTo(to);
@@ -235,6 +632,7 @@ public class CachingFileSource extends DelegatingFileSource {
 	@Override
 	public boolean renameTo(FileSource dest, boolean replaceExisting) throws IOException {
 		CachingFileSource to = sameFileSystem(dest);
+		factory.settle();
 		boolean wasFolder = real().isDirectory();
 		try {
 			return super.renameTo(to, replaceExisting);
@@ -250,21 +648,30 @@ public class CachingFileSource extends DelegatingFileSource {
 
 	@Override
 	public OutputStream getOutputStream(boolean append) throws IOException {
+		if( factory.isBehind() ) {
+			return factory.behindStream(path, real(), append);
+		}
 		return factory.forgetting(super.getOutputStream(append), path);
 	}
 
 	@Override
 	public OutputStream getOutputStream(boolean append, StreamOptions options) throws IOException {
+		if( factory.isBehind() ) {
+			// (the options are for the stream to the backing file system; the waiting content is sent with its defaults)
+			return factory.behindStream(path, real(), append);
+		}
 		return factory.forgetting(super.getOutputStream(append, options), path);
 	}
 
 	@Override
 	public IRandomAccessStream getRandomAccessStream(String mode) throws IOException {
+		factory.settle();
 		return forgetting(mode, super.getRandomAccessStream(mode));
 	}
 
 	@Override
 	public IRandomAccessStream getRandomAccessStream(String mode, StreamOptions options) throws IOException {
+		factory.settle();
 		return forgetting(mode, super.getRandomAccessStream(mode, options));
 	}
 

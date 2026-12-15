@@ -20,8 +20,10 @@
  */
 package us.bringardner.parley.files.cache;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URL;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicLong;
@@ -31,6 +33,7 @@ import us.bringardner.parley.files.DelegatingFileSource;
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.files.FileSourceTree;
+import us.bringardner.parley.files.Syncable;
 import us.bringardner.parley.files.tree.VirtualFileSourceFactory;
 
 /**
@@ -38,8 +41,20 @@ import us.bringardner.parley.files.tree.VirtualFileSourceFactory;
  * the next read of the same file, or the next listing of the same folder, does not go back to it.
  * <p>
  * The backing folder is the top (/) of this file system, as it is for
- * {@link us.bringardner.parley.files.tree.ConfinedFileSourceFactory}. Everything that changes a file goes through to the backing file
- * system before the call returns (write-through), and drops what was kept for it, so the next read sees what was written.
+ * {@link us.bringardner.parley.files.tree.ConfinedFileSourceFactory}.
+ * </p>
+ * <p>
+ * <b>Writing.</b> In {@link WriteMode#THROUGH} everything that changes a file goes through to the backing file system
+ * before the call returns, and drops what was kept for it, so the next read sees what was written. In
+ * {@link WriteMode#BEHIND} (the default) the content of a file that was written is kept in memory when its stream is
+ * closed and sent to the backing file system later, by a thread that sends what is waiting every
+ * {@link #getFlushIntervalMillis()}; a file written again before it is sent is sent once, with its latest content.
+ * Reads, listings, length and last-modified time see the waiting content at once. Every other change (create, delete,
+ * rename, make a folder), a random-access stream opened for writing, and any call about a file that is waiting that this
+ * file system does not answer itself (permissions, owner, times other than the last-modified time), first sends
+ * everything that is waiting, so the backing file system sees the changes in the order they were made. Calling
+ * {@link Syncable#sync()} on an output stream sends everything that is waiting, and syncs it. {@link #disConnect()}
+ * sends everything, and ends the thread. When the process stops without it, what is waiting is lost.
  * </p>
  * <ul>
  * <li><b>What is kept.</b> The whole content of a file no larger than {@link #getMaxFileBytes()}, and the names in a
@@ -73,6 +88,23 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	public static final String PROPERTY_MAX_FILE_BYTES = "maxFileBytes";
 	public static final long DEFAULT_MAX_FILE_BYTES = 4L*1024*1024;
 
+	/** whether a change is sent to the backing file system before the call returns, or later */
+	public enum WriteMode {
+		THROUGH, BEHIND
+	}
+
+	/** {@link WriteMode#THROUGH} or {@link WriteMode#BEHIND} */
+	public static final String PROPERTY_WRITE_MODE = "writeMode";
+	public static final WriteMode DEFAULT_WRITE_MODE = WriteMode.BEHIND;
+
+	/** how often, in milliseconds, what is waiting is sent to the backing file system in write-behind mode */
+	public static final String PROPERTY_FLUSH_INTERVAL = "flushInterval";
+	public static final long DEFAULT_FLUSH_INTERVAL_MILLIS = 1000;
+
+	/** how many bytes may wait to be sent in write-behind mode; a writer waits when they would pass it */
+	public static final String PROPERTY_MAX_DIRTY_BYTES = "maxDirtyBytes";
+	public static final long DEFAULT_MAX_DIRTY_BYTES = 64L*1024*1024;
+
 	/** the most a single array can hold, with room for the JVM's own header */
 	private static final long LARGEST_FILE_BYTES = Integer.MAX_VALUE-16;
 
@@ -84,6 +116,11 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	private final int maxCachedFiles;
 	private final long maxFileBytes;
 	private final String label;
+	private final WriteMode writeMode;
+	private final long flushIntervalMillis;
+	private final long maxDirtyBytes;
+	/** null in write-through mode */
+	private final WriteBehind behind;
 	private final FileSourceTree view = new View();
 	private final FileSource root;
 	private volatile FileSource current;
@@ -98,9 +135,13 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	 * @param maxCachedFiles how many files, and how many folders, are kept in memory; 1 or more
 	 * @param maxFileBytes the largest file that is kept in memory; 1 or more
 	 * @param label what the file system is called in a title; null for none
+	 * @param writeMode whether a change is sent before the call returns, or later
+	 * @param flushIntervalMillis how often what is waiting is sent, in write-behind mode; 1 or more
+	 * @param maxDirtyBytes how many bytes may wait to be sent, in write-behind mode; 1 or more
 	 * @throws IOException if backing is not a folder
 	 */
-	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes, String label) throws IOException {
+	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes, String label,
+			WriteMode writeMode, long flushIntervalMillis, long maxDirtyBytes) throws IOException {
 		if( backing == null || !backing.isDirectory() ) {
 			throw new IOException("A caching file system needs a folder to keep: "+backing);
 		}
@@ -110,6 +151,19 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		if( maxFileBytes < 1 || maxFileBytes > LARGEST_FILE_BYTES ) {
 			throw new IllegalArgumentException(PROPERTY_MAX_FILE_BYTES+" must be from 1 to "+LARGEST_FILE_BYTES+": "+maxFileBytes);
 		}
+		if( writeMode == null ) {
+			throw new IllegalArgumentException(PROPERTY_WRITE_MODE+" is needed");
+		}
+		if( flushIntervalMillis < 1 ) {
+			throw new IllegalArgumentException(PROPERTY_FLUSH_INTERVAL+" must be at least 1: "+flushIntervalMillis);
+		}
+		if( maxDirtyBytes < 1 ) {
+			throw new IllegalArgumentException(PROPERTY_MAX_DIRTY_BYTES+" must be at least 1: "+maxDirtyBytes);
+		}
+		this.writeMode = writeMode;
+		this.flushIntervalMillis = flushIntervalMillis;
+		this.maxDirtyBytes = maxDirtyBytes;
+		this.behind = writeMode == WriteMode.BEHIND ? new WriteBehind(this, flushIntervalMillis, maxDirtyBytes) : null;
 		this.backing = backing;
 		this.backingCanonical = backing.getCanonicalPath();
 		this.maxCachedFiles = maxCachedFiles;
@@ -121,8 +175,18 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		this.current = root;
 	}
 
+	/** the defaults for how changes are written: {@link #DEFAULT_WRITE_MODE} with {@link #DEFAULT_FLUSH_INTERVAL_MILLIS} and {@link #DEFAULT_MAX_DIRTY_BYTES} */
+	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes, String label) throws IOException {
+		this(backing, maxCachedFiles, maxFileBytes, label, DEFAULT_WRITE_MODE, DEFAULT_FLUSH_INTERVAL_MILLIS, DEFAULT_MAX_DIRTY_BYTES);
+	}
+
 	public CachingFileSourceFactory(FileSource backing, int maxCachedFiles, long maxFileBytes) throws IOException {
 		this(backing, maxCachedFiles, maxFileBytes, null);
+	}
+
+	/** the default sizes, and how changes are written as given */
+	public CachingFileSourceFactory(FileSource backing, WriteMode writeMode) throws IOException {
+		this(backing, DEFAULT_MAX_CACHED_FILES, DEFAULT_MAX_FILE_BYTES, null, writeMode, DEFAULT_FLUSH_INTERVAL_MILLIS, DEFAULT_MAX_DIRTY_BYTES);
 	}
 
 	/** the defaults: {@link #DEFAULT_MAX_CACHED_FILES} files of up to {@link #DEFAULT_MAX_FILE_BYTES} bytes */
@@ -148,6 +212,40 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		return maxFileBytes;
 	}
 
+	public WriteMode getWriteMode() {
+		return writeMode;
+	}
+
+	public long getFlushIntervalMillis() {
+		return flushIntervalMillis;
+	}
+
+	public long getMaxDirtyBytes() {
+		return maxDirtyBytes;
+	}
+
+	/** @return how many files are waiting to be sent to the backing file system (always 0 in write-through mode) */
+	public int getDirtyFileCount() {
+		return behind == null ? 0 : behind.dirtyFiles();
+	}
+
+	/** @return how many bytes are waiting to be sent to the backing file system (always 0 in write-through mode) */
+	public long getDirtyBytes() {
+		return behind == null ? 0 : behind.dirtyBytes();
+	}
+
+	/**
+	 * Sends everything that is waiting to the backing file system, in order, and makes it durable as far as the backing
+	 * file system can. It returns when that is done. Calls that arrive while one is sending share the next one.
+	 *
+	 * @throws IOException if a file can't be written; what was not sent stays waiting
+	 */
+	public void sync() throws IOException {
+		if( behind != null ) {
+			behind.flush(true);
+		}
+	}
+
 	/** @return what the cache of file contents has done: hits are reads served from memory */
 	public ExpiringCache.Stats contentStats() {
 		return content.stats();
@@ -170,6 +268,12 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	 * @throws IOException if the file can't be read
 	 */
 	byte [] contentOf(String path, FileSource real) throws IOException {
+		if( behind != null ) {
+			WriteBehind.Dirty waiting = behind.get(path);
+			if( waiting != null ) {
+				return waiting.data;
+			}
+		}
 		ExpiringCache.Kept<byte[]> kept = content.get(path);
 		byte [] data;
 		if( kept != null ) {
@@ -201,17 +305,198 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	 * @return the names (the caller must not change them); null if real is not a folder or can't be listed
 	 */
 	String [] namesIn(String path, FileSource real) throws IOException {
+		String [] names;
 		ExpiringCache.Kept<String[]> kept = listings.get(path);
 		if( kept != null ) {
-			return kept.value();
+			names = kept.value();
+		} else {
+			long generation = listings.generation();
+			long stamp = changes.get();
+			names = real.list();
+			if( names != null && changes.get() == stamp ) {
+				listings.put(path, names, ExpiringCache.FOREVER_NANOS, generation);
+			}
 		}
-		long generation = listings.generation();
-		long stamp = changes.get();
-		String [] names = real.list();
-		if( names != null && changes.get() == stamp ) {
-			listings.put(path, names, ExpiringCache.FOREVER_NANOS, generation);
+		if( names == null || behind == null ) {
+			return names;
 		}
-		return names;
+		// (the kept names are the backing file system's: files that are waiting are added when they are asked for)
+		java.util.List<String> waiting = behind.dirtyNamesIn(path);
+		if( waiting.isEmpty() ) {
+			return names;
+		}
+		java.util.Set<String> all = new java.util.LinkedHashSet<>(java.util.Arrays.asList(names));
+		all.addAll(waiting);
+		return all.toArray(new String[0]);
+	}
+
+	// ---- write-behind
+
+	/** @return what is waiting to be sent for this file; null if nothing is, or in write-through mode */
+	WriteBehind.Dirty waiting(String path) {
+		return behind == null ? null : behind.get(path);
+	}
+
+	/** @return whether files are queued and sent later */
+	boolean isBehind() {
+		return behind != null;
+	}
+
+	/** sends everything that is waiting, so that what follows reaches the backing file system after it */
+	void settle() throws IOException {
+		if( behind != null ) {
+			behind.flushIfDirty();
+		}
+	}
+
+	/** sends everything that is waiting if this file is one of them, as {@link #settle()} */
+	void settle(String path) throws IOException {
+		if( behind != null && behind.get(path) != null ) {
+			behind.flushIfDirty();
+		}
+	}
+
+	/** called by the thread that sends: the file now has this content in the backing file system */
+	void sent(String path, byte [] data, boolean latest) {
+		changes.incrementAndGet();
+		String parent = VirtualFileSourceFactory.parentPath(path);
+		if( parent != null ) {
+			listings.remove(parent);
+		}
+		if( latest ) {
+			content.put(path, data, ExpiringCache.FOREVER_NANOS, content.generation());
+		}
+	}
+
+	/**
+	 * A stream for writing a file in write-behind mode: what is written is held until the stream is closed, and then
+	 * waits to be sent to the backing file system. A file that would pass {@link #getMaxFileBytes()} is written through
+	 * to the backing file system instead, after everything waiting has been sent.
+	 */
+	OutputStream behindStream(String path, FileSource real, boolean append) throws IOException {
+		if( real.isDirectory() ) {
+			throw new FileNotFoundException(path+": is a folder");
+		}
+		FileSource parent = real.getParentFile();
+		if( parent == null || !parent.isDirectory() ) {
+			throw new FileNotFoundException(path+": the folder it is in does not exist");
+		}
+		byte [] base = new byte[0];
+		if( append && (waiting(path) != null || real.exists()) ) {
+			base = contentOf(path, real);
+			if( base == null ) {
+				// (too large to keep: it is appended to in the backing file system, after what is waiting)
+				settle();
+				return forgetting(real.getOutputStream(true), path);
+			}
+		}
+		return new BehindStream(path, real, append, base);
+	}
+
+	private class BehindStream extends OutputStream implements Syncable {
+		private final String path;
+		private final FileSource real;
+		private final boolean append;
+		/** what the file held when it was opened for append, which is kept in front of what is written */
+		private final byte [] base;
+		private java.io.ByteArrayOutputStream added = new java.io.ByteArrayOutputStream();
+		/** set when the file grew past maxFileBytes: everything after goes straight to the backing file system */
+		private OutputStream through;
+		private boolean closedIt;
+
+		BehindStream(String path, FileSource real, boolean append, byte [] base) {
+			this.path = path;
+			this.real = real;
+			this.append = append;
+			// (a file that is too large to keep is appended to in the backing file system from the start)
+			this.base = base;
+		}
+
+		private void check() throws IOException {
+			if( closedIt ) {
+				throw new IOException("Stream closed: "+path);
+			}
+		}
+
+		private void room(int more) throws IOException {
+			if( through == null && (long) base.length+added.size()+more > maxFileBytes ) {
+				settle();
+				changed(path);
+				through = real.getOutputStream(append);
+				added.writeTo(through);
+				added = null;
+			}
+		}
+
+		@Override
+		public void write(int b) throws IOException {
+			check();
+			room(1);
+			if( through != null ) {
+				through.write(b);
+			} else {
+				added.write(b);
+			}
+		}
+
+		@Override
+		public void write(byte[] b, int off, int len) throws IOException {
+			check();
+			room(len);
+			if( through != null ) {
+				through.write(b, off, len);
+			} else {
+				added.write(b, off, len);
+			}
+		}
+
+		@Override
+		public void flush() throws IOException {
+			check();
+			if( through != null ) {
+				through.flush();
+			}
+		}
+
+		private void publish() throws IOException {
+			byte [] mine = added.toByteArray();
+			byte [] all = new byte[base.length+mine.length];
+			System.arraycopy(base, 0, all, 0, base.length);
+			System.arraycopy(mine, 0, all, base.length, mine.length);
+			behind.put(path, all);
+			changed(path);
+		}
+
+		/** sends what was written to the backing file system and makes it durable: the file is no longer waiting */
+		@Override
+		public void sync() throws IOException {
+			check();
+			if( through != null ) {
+				if( through instanceof Syncable ) {
+					((Syncable) through).sync();
+				}
+			} else {
+				publish();
+				behind.flush(true);
+			}
+		}
+
+		@Override
+		public void close() throws IOException {
+			if( closedIt ) {
+				return;
+			}
+			closedIt = true;
+			if( through != null ) {
+				try {
+					through.close();
+				} finally {
+					changed(path);
+				}
+			} else {
+				publish();
+			}
+		}
 	}
 
 	/** what is kept for a file or folder that was just changed, and for the folder it is in, is forgotten */
@@ -364,8 +649,12 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		return true;
 	}
 
+	/** sends everything that is waiting to the backing file system and ends the thread that sends; after this nothing more can be written in write-behind mode */
 	@Override
 	protected void disConnectImpl() throws IOException {
+		if( behind != null ) {
+			behind.close();
+		}
 	}
 
 	@Override
@@ -379,6 +668,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		ret.setProperty("backing", backing.getAbsolutePath());
 		ret.setProperty(PROPERTY_MAX_CACHED_FILES, Integer.toString(maxCachedFiles));
 		ret.setProperty(PROPERTY_MAX_FILE_BYTES, Long.toString(maxFileBytes));
+		ret.setProperty(PROPERTY_WRITE_MODE, writeMode.name().toLowerCase());
+		ret.setProperty(PROPERTY_FLUSH_INTERVAL, Long.toString(flushIntervalMillis));
+		ret.setProperty(PROPERTY_MAX_DIRTY_BYTES, Long.toString(maxDirtyBytes));
 		return ret;
 	}
 
@@ -412,6 +704,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 
 	@Override
 	public FileSource createSymbolicLink(FileSource newFileLink, FileSource existingFile) throws IOException {
+		settle();
 		FileSource real = linkable(newFileLink);
 		real.getFileSourceFactory().createSymbolicLink(real, DelegatingFileSource.unwrap(existingFile));
 		changedAfterLink(newFileLink);
@@ -420,6 +713,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 
 	@Override
 	public FileSource createSymbolicLink(FileSource newFileLink, String linkText) throws IOException {
+		settle();
 		FileSource real = linkable(newFileLink);
 		real.getFileSourceFactory().createSymbolicLink(real, linkText);
 		changedAfterLink(newFileLink);
@@ -428,6 +722,7 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 
 	@Override
 	public FileSource createLink(FileSource newFileLink, FileSource existingFile) throws IOException {
+		settle();
 		FileSource real = linkable(newFileLink);
 		real.getFileSourceFactory().createLink(real, DelegatingFileSource.unwrap(existingFile));
 		changedAfterLink(newFileLink);
@@ -448,7 +743,14 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	/** a stream for writing that forgets what is kept for its file when it is closed (and was forgotten when it was opened) */
 	java.io.OutputStream forgetting(java.io.OutputStream out, String path) {
 		changed(path);
-		return new java.io.OutputStream() {
+		class Forgetting extends java.io.OutputStream implements Syncable {
+			@Override
+			public void sync() throws IOException {
+				if( out instanceof Syncable ) {
+					((Syncable) out).sync();
+				}
+			}
+
 			@Override
 			public void write(int b) throws IOException {
 				out.write(b);
@@ -472,7 +774,8 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 					changed(path);
 				}
 			}
-		};
+		}
+		return new Forgetting();
 	}
 
 }
