@@ -369,7 +369,7 @@ final class WriteBehind {
 		}
 		try {
 			FileSource real = owner.realFor(path);
-			write(real, sending.data, durable);
+			write(path, real, sending.data, durable);
 		} catch (IOException | RuntimeException e) {
 			lock.lock();
 			try {
@@ -424,8 +424,11 @@ final class WriteBehind {
 	 * content and not half of the new. The hidden file has a fixed name, so one left behind by a failure is written
 	 * again by the next send, and is deleted when everything has been sent.
 	 */
-	private void write(FileSource real, byte [] data, boolean durable) throws IOException {
-		if( !FileSourceReplace.isOneStep(real) ) {
+	private void write(String path, FileSource real, byte [] data, boolean durable) throws IOException {
+		// (a file that was read or sent before is known to exist, which saves asking)
+		boolean oneStep = owner.canReplaceInOneStep() && real.getParentFile() != null
+				&& (owner.knownToExist(path) || (!owner.knownAbsent(path) && real.exists()));
+		if( !oneStep ) {
 			try (OutputStream out = real.getOutputStream(false)) {
 				out.write(data);
 				if( durable && out instanceof Syncable ) {
@@ -466,7 +469,7 @@ final class WriteBehind {
 	private void syncEarlier() throws IOException {
 		for(String path : new ArrayList<>(unsynced)) {
 			FileSource real = owner.realFor(path);
-			if( real.exists() ) {
+			if( owner.knownToExist(path) || real.exists() ) {
 				try (OutputStream out = real.getOutputStream(true)) {
 					if( out instanceof Syncable ) {
 						((Syncable) out).sync();

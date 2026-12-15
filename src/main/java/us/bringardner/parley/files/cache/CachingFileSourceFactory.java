@@ -146,6 +146,12 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 
 	private final transient ExpiringCache<String, Loaded> content;
 	private final transient ExpiringCache<String, String[]> listings;
+	/** folders of the backing file system that were seen to be folders (the value is not used); dropped when anything changes there */
+	private final transient ExpiringCache<String, Boolean> folders;
+	/** files that were seen not to exist in the backing file system, until something changes them (the value is not used) */
+	private final transient ExpiringCache<String, Boolean> absent;
+	/** what the backing file system said about being able to replace a file in one step */
+	private final transient boolean atomicReplace;
 	/** counts every change made through this file system, so a read that was in flight during a change keeps nothing */
 	private final AtomicLong changes = new AtomicLong();
 
@@ -204,6 +210,9 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		this.label = label == null || label.isBlank() ? null : label.trim();
 		this.content = new ExpiringCache<>(maxCachedFiles);
 		this.listings = new ExpiringCache<>(maxCachedFiles);
+		this.folders = new ExpiringCache<>(maxCachedFiles);
+		this.absent = new ExpiringCache<>(maxCachedFiles);
+		this.atomicReplace = backing.getCapabilities().atomicReplace();
 		this.root = new CachingFileSource(this, view, "/", backing);
 		this.current = root;
 	}
@@ -536,6 +545,8 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	/** called by the thread that sends: the file now has this content in the backing file system */
 	void sent(String path, byte [] data, boolean latest) {
 		changes.incrementAndGet();
+		// (the file is in the backing file system now)
+		absent.remove(path);
 		String parent = VirtualFileSourceFactory.parentPath(path);
 		if( parent != null ) {
 			listings.remove(parent);
@@ -551,21 +562,80 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		}
 	}
 
+	/** @return true if this path is known to be a file in this file system, without asking the backing file system */
+	boolean knownFile(String path) {
+		return waiting(path) != null || content.get(path) != null;
+	}
+
+	/** @return true if the file is known to exist in the backing file system (it was read from it or sent to it) */
+	boolean knownToExist(String path) {
+		return content.get(path) != null;
+	}
+
+	/** @return whether the backing file system replaces a file in one step */
+	boolean canReplaceInOneStep() {
+		return atomicReplace;
+	}
+
+	/** is the path a folder; a folder that is seen to be one is remembered, until something changes there */
+	private boolean isFolder(String path, FileSource real) throws IOException {
+		if( folders.get(path) != null ) {
+			return true;
+		}
+		String parent = VirtualFileSourceFactory.parentPath(path);
+		ExpiringCache.Kept<String[]> names = parent == null ? null : listings.get(parent);
+		if( names != null && !java.util.Arrays.asList(names.value()).contains(path.substring(path.lastIndexOf('/')+1)) ) {
+			return false;
+		}
+		long generation = absent.generation();
+		long stamp = changes.get();
+		if( !real.exists() ) {
+			if( changes.get() == stamp ) {
+				absent.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, generation);
+			}
+			return false;
+		}
+		return isFolderKnown(path, real);
+	}
+
+	/** @return true if the file was seen not to exist in the backing file system and nothing has changed it since */
+	boolean knownAbsent(String path) {
+		return absent.get(path) != null;
+	}
+
+	/** is the folder one; asks the backing file system only if it was not seen to be one */
+	private boolean isFolderKnown(String path, FileSource real) throws IOException {
+		if( path == null || path.equals("/") ) {
+			return real != null;
+		}
+		if( folders.get(path) != null ) {
+			return true;
+		}
+		long generation = folders.generation();
+		long stamp = changes.get();
+		if( real == null || !real.isDirectory() ) {
+			return false;
+		}
+		if( changes.get() == stamp ) {
+			folders.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, generation);
+		}
+		return true;
+	}
+
 	/**
 	 * A stream for writing a file in write-behind mode: what is written is held until the stream is closed, and then
 	 * waits to be sent to the backing file system. A file that would pass {@link #getMaxFileBytes()} is written through
 	 * to the backing file system instead, after everything waiting has been sent.
 	 */
 	OutputStream behindStream(String path, FileSource real, boolean append) throws IOException {
-		if( real.isDirectory() ) {
+		if( !knownFile(path) && isFolder(path, real) ) {
 			throw new FileNotFoundException(path+": is a folder");
 		}
-		FileSource parent = real.getParentFile();
-		if( parent == null || !parent.isDirectory() ) {
+		if( !isFolderKnown(VirtualFileSourceFactory.parentPath(path), real.getParentFile()) ) {
 			throw new FileNotFoundException(path+": the folder it is in does not exist");
 		}
 		byte [] base = new byte[0];
-		if( append && (waiting(path) != null || real.exists()) ) {
+		if( append && (knownFile(path) || real.exists()) ) {
 			base = contentOf(path, real);
 			if( base == null ) {
 				// (too large to keep: it is appended to in the backing file system, after what is waiting)
@@ -647,7 +717,12 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 			System.arraycopy(base, 0, all, 0, base.length);
 			System.arraycopy(mine, 0, all, base.length, mine.length);
 			behind.put(path, all);
+			// (queuing content does not change what the backing file system holds, so a file seen not to exist still does not)
+			boolean wasAbsent = knownAbsent(path);
 			changed(path);
+			if( wasAbsent ) {
+				absent.put(path, Boolean.TRUE, ExpiringCache.FOREVER_NANOS, absent.generation());
+			}
 		}
 
 		/** sends what was written to the backing file system and makes it durable: the file is no longer waiting */
@@ -687,6 +762,8 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		changes.incrementAndGet();
 		content.remove(path);
 		listings.remove(path);
+		folders.remove(path);
+		absent.remove(path);
 		String parent = VirtualFileSourceFactory.parentPath(path);
 		if( parent != null ) {
 			listings.remove(parent);
@@ -713,6 +790,8 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 		changes.incrementAndGet();
 		content.clear();
 		listings.clear();
+		folders.clear();
+		absent.clear();
 	}
 
 	// ---- paths
