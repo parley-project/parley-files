@@ -139,13 +139,13 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	private final long revalidateIntervalMillis;
 	private final long revalidateNanos;
 	/** null in write-through mode */
-	private final WriteBehind behind;
+	private final transient WriteBehind behind;
 	private final FileSourceTree view = new View();
 	private final FileSource root;
 	private volatile FileSource current;
 
-	private final ExpiringCache<String, Loaded> content;
-	private final ExpiringCache<String, String[]> listings;
+	private final transient ExpiringCache<String, Loaded> content;
+	private final transient ExpiringCache<String, String[]> listings;
 	/** counts every change made through this file system, so a read that was in flight during a change keeps nothing */
 	private final AtomicLong changes = new AtomicLong();
 
@@ -292,6 +292,11 @@ public class CachingFileSourceFactory extends FileSourceFactory {
 	/** the defaults: {@link #DEFAULT_MAX_CACHED_FILES} files of up to {@link #DEFAULT_MAX_FILE_BYTES} bytes */
 	public CachingFileSourceFactory(FileSource backing) throws IOException {
 		this(backing, DEFAULT_MAX_CACHED_FILES, DEFAULT_MAX_FILE_BYTES);
+	}
+
+	/** a caching file system holds memory and a thread that belong to this process, so it is made again, not read back */
+	private void readObject(java.io.ObjectInputStream in) throws java.io.IOException, ClassNotFoundException {
+		throw new java.io.InvalidObjectException("A caching file system can't be read back: make a new one");
 	}
 
 	/** @return the top of this file system */
