@@ -1227,7 +1227,7 @@ public class MemoryFileSource implements FileSource {
 				throw new MalformedURLException("Can't register memory file system session: "+e);
 			}
 		}
-		ret = new URL(FileSourceFactory.FILE_SOURCE_PROTOCOL+":"+path
+		ret = FileSourceFactory.newUrl(FileSourceFactory.FILE_SOURCE_PROTOCOL+":"+path
 				+"?"+FileSourceFactory.QUERY_STRING_SOURCE_TYPE+"="+MemoryFileSourceFactory.FACTORY_ID
 				+"&"+FileSourceFactory.QUERY_STRING_SESSION_ID+"="+factory.getSessionId());
 

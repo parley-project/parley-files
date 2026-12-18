@@ -963,7 +963,7 @@ public class FileProxy implements FileSource {
 		//  one with a space) is not a valid URI, so getFileSource(URL) could not read this URL back.
 		String query = FileSourceFactory.QUERY_STRING_SOURCE_TYPE+"="+FileProxyFactory.FACTORY_ID;
 		try {
-			ret = new URL(new java.net.URI(FileSourceFactory.FILE_SOURCE_PROTOCOL,
+			ret = FileSourceFactory.newUrl(new java.net.URI(FileSourceFactory.FILE_SOURCE_PROTOCOL,
 					path.replace(File.separatorChar, '/')+"?"+query, null).toString());
 		} catch (java.net.URISyntaxException e) {
 			throw new MalformedURLException("Can't make a URL for "+path+": "+e.getMessage());

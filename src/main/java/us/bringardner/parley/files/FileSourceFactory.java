@@ -33,6 +33,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
 import java.lang.ref.WeakReference;
+import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -394,7 +395,25 @@ public abstract class FileSourceFactory extends BaseObject implements URLStreamH
 	 */
 	
 	public static FileSource getFileSource(String url) throws IOException {
-		return getFileSource(new URL(url));
+		return getFileSource(newUrl(url));
+	}
+
+	/**
+	 * A URL for the text, made without asking the JVM which handler a {@code filesource:} URL has: the JVM looks for
+	 * one through {@code java.protocol.handler.pkgs} and the system class loader only, which fails inside a web
+	 * application ("unknown protocol: filesource"), where the classes are in the application's own loader and the
+	 * server has already installed its own URL handler factory. A {@code filesource:} URL gets this library's handler;
+	 * any other text is left to the JVM.
+	 *
+	 * @param spec the URL
+	 * @return the URL
+	 * @throws MalformedURLException if the text is not a URL
+	 */
+	public static URL newUrl(String spec) throws MalformedURLException {
+		if( isUrl(spec) ) {
+			return new URL(null, spec.trim(), new us.bringardner.parley.files.filesource.Handler());
+		}
+		return new URL(spec);
 	}
 
 	/**
