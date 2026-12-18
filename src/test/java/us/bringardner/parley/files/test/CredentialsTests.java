@@ -112,6 +112,39 @@ public class CredentialsTests {
 	}
 
 	@Test
+	public void aFileSourceUrlNamesALocalFileAndIsHeldToTheOwnerOnlyRule() throws IOException {
+		assumeTrue(!WINDOWS);
+		Path f = dir.resolve("pw");
+		Files.write(f, "url pw\n".getBytes(StandardCharsets.UTF_8));
+		Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("rw-------"));
+		String ref = "@file:" + FileSource.of(f.toFile()).toURL();
+		assertEquals("url pw", str(Credentials.secret(ref, REQ)));
+
+		Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("rw-r--r--"));
+		CredentialException e = assertThrows(CredentialException.class, () -> Credentials.secret(ref, REQ));
+		assertTrue(e.getMessage().contains("chmod 600"), e.getMessage());
+	}
+
+	@Test
+	public void aFileInAnotherFileSystemIsReadAndWrittenThroughItsFileSource() throws IOException {
+		String url = new MemoryFileSourceFactory().createFileSource("/servers/tls/server.pw").toURL().toString();
+		CredentialRef ref = CredentialRef.parse("@file:" + url).orElseThrow();
+		Credentials.store(ref, "typed pw".toCharArray());
+
+		assertEquals("typed pw", str(Credentials.secret("@file:" + url, REQ)), "read back through the file system");
+		Credentials.remove(ref);
+		CredentialException e = assertThrows(CredentialException.class, () -> Credentials.secret("@file:" + url, REQ));
+		assertTrue(e.getMessage().contains("doesn't exist"), e.getMessage());
+	}
+
+	@Test
+	public void aFileSourceUrlThatCantBeOpenedNamesTheFileAndNotItsSettings() {
+		String url = "filesource:/m?sourcetype=noSuchFileSystem&password=s3cret";
+		CredentialException e = assertThrows(CredentialException.class, () -> Credentials.secret("@file:" + url, REQ));
+		assertFalse(e.getMessage().contains("s3cret"), e.getMessage());
+	}
+
+	@Test
 	public void aFileOthersCanReadIsRefused() throws IOException {
 		assumeTrue(!WINDOWS);
 		Path f = dir.resolve("pw");
