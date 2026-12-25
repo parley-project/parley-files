@@ -13,12 +13,14 @@ import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.browse.FileCopy;
 import us.bringardner.parley.files.memory.MemoryFileSourceFactory;
 
 /** BJL-24: copying a dropped or pasted file into a folder. */
+@Tag("smoke")
 public class CopyIntoTests {
 
 	private MemoryFileSourceFactory mem;
