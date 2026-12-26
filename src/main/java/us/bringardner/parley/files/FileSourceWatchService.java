@@ -27,7 +27,6 @@ package us.bringardner.parley.files;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.nio.file.ClosedWatchServiceException;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 

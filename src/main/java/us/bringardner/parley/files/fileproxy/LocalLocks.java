@@ -16,7 +16,6 @@ import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
-import us.bringardner.parley.core.BaseObject;
 import us.bringardner.parley.core.util.LogHelper;
 import us.bringardner.parley.files.lock.LockBackend;
 

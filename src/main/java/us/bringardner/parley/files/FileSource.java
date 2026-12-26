@@ -36,9 +36,8 @@ import java.io.Serializable;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.attribute.GroupPrincipal;
-import java.nio.file.attribute.UserPrincipal;
-import java.util.List;
 import java.nio.file.attribute.UserDefinedFileAttributeView;
+import java.nio.file.attribute.UserPrincipal;
 
 import us.bringardner.parley.files.lock.FileSourceLock;
 import us.bringardner.parley.files.lock.LockBackend;
